@@ -146,7 +146,29 @@ async function main() {
   const asarPath = await ensureAsar();
   const asarStat = fs.statSync(asarPath);
   const zipName = `xueCraft-${VERSION}-update.zip`;
-  const zip = makeZip([{ name: 'app.asar', data: fs.readFileSync(asarPath) }]);
+  const readme = [
+    `xueCraft ${VERSION} 增量更新包`,
+    '',
+    '适用：已安装 xueCraft 1.5.3 或更高版本的安装版，但启动器在线更新失败时手动使用。',
+    '便携版解压到临时目录运行，不能手动替换 app.asar，请下载完整便携版。',
+    '本包只包含启动器程序文件，不包含游戏版本、资源、存档或账号数据。',
+    '',
+    '手动更新步骤：',
+    '1. 完全退出 xueCraft 启动器。',
+    '2. 解压本压缩包。',
+    '3. 打开启动器安装目录下的 resources 文件夹。',
+    '4. 用本包内的 app.asar 覆盖 resources\\app.asar。',
+    '5. 重新启动启动器，设置页应显示 v' + VERSION + '。',
+    '',
+    '如果安装目录是 C:\\Program Files 等受保护位置，请以管理员身份操作。',
+    '覆盖前建议备份原 resources\\app.asar。',
+    '账号、存档与游戏文件都在安装目录的 data 文件夹中，请勿删除。',
+    '',
+  ].join('\r\n');
+  const zip = makeZip([
+    { name: 'app.asar', data: fs.readFileSync(asarPath) },
+    { name: '使用说明.txt', data: Buffer.from(readme, 'utf8') },
+  ]);
   const sha256 = crypto.createHash('sha256').update(zip).digest('hex');
   const notes =
     arg('notes') ||
