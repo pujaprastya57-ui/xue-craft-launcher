@@ -280,6 +280,9 @@ function registerIpc(getWindow) {
   );
 
   // ---------- 启动器自更新 ----------
+  const updateStatus = (payload) =>
+    send('progress', { scope: 'updater', title: '启动器更新', ...payload });
+
   ipcMain.handle('updater:current', () => updater.currentVersion());
   ipcMain.handle('updater:pickInstaller', async () => {
     const result = await dialog.showOpenDialog(getWindow(), {
@@ -291,6 +294,29 @@ function registerIpc(getWindow) {
   ipcMain.handle('updater:applyInstaller', async (_e, filePath) =>
     updater.applyInstaller(filePath, { getWindow })
   );
+
+  // 在线增量更新：只下载 app.asar 更新包，GitHub 优先，5 秒超时回退官网
+  ipcMain.handle('updater:check', () => updater.checkForUpdates({ onStatus: updateStatus }));
+  ipcMain.handle('updater:download', async () =>
+    exclusive('更新启动器', () =>
+      updater.downloadUpdate({
+        onStatus: updateStatus,
+        onProgress: (p) =>
+          send('progress', {
+            scope: 'updater',
+            title: '启动器更新',
+            phase: 'download',
+            bytesDone: p.done,
+            bytesTotal: p.total,
+            message: `正在从 ${p.sourceName} 下载更新包${
+              p.total ? `（${Math.min(100, Math.round((p.done / p.total) * 100))}%）` : ''
+            }`,
+          }),
+      })
+    )
+  );
+  ipcMain.handle('updater:install', () => updater.installDownloadedUpdate());
+  ipcMain.handle('updater:openSite', () => shell.openExternal(`${updater.SITE_ORIGIN}/#download`));
 
   // ---------- 启动 ----------
   ipcMain.handle('game:launch', async (_e, versionId) => {

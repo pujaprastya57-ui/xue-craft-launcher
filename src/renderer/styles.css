@@ -374,6 +374,8 @@ input[type="range"] { padding: 0; background: none; border: none; accent-color: 
 .about-update-row button { flex: 0 0 auto; }
 .about > .about-legal { align-items: flex-start; }
 .about-legal strong { font-weight: 400; color: #8598ab; line-height: 1.85; }
+/* .about span 的固定宽度不能影响开关轨道 */
+.about .switch span { width: 38px; height: 21px; color: inherit; flex: 0 0 auto; }
 
 /* ---------------- 法律与隐私 ---------------- */
 .legal-links { display: flex; flex-wrap: wrap; gap: 10px; }

@@ -1,10 +1,10 @@
 # xue Craft launcher
 
-当前最新版本：v1.5.3
+当前最新版本：v1.5.4
 
 基于 Electron 的第三方非官方 Minecraft Windows 启动器，提供微软正版账号登录、游戏版本管理、加载器安装、Modrinth 资源检索与整合包更新等功能。
 
-[下载最新发行版](https://github.com/pujaprastya57-ui/xue-craft-launcher/releases/latest) · [查看 v1.5.3 发布说明](https://github.com/pujaprastya57-ui/xue-craft-launcher/releases/tag/v1.5.3) · [☕ 爱发电支持](https://ifdian.net/a/nxueingnb)
+[下载最新发行版](https://github.com/pujaprastya57-ui/xue-craft-launcher/releases/latest) · [查看 v1.5.4 发布说明](https://github.com/pujaprastya57-ui/xue-craft-launcher/releases/tag/v1.5.4) · [☕ 爱发电支持](https://ifdian.net/a/nxueingnb)
 
 ## 功能
 
@@ -15,6 +15,7 @@
 - 拖入 `.mrpack` 整合包原地更新，保留存档、日志等用户数据
 - 安装与下载任务互斥，避免游戏文件未就绪时重复启动
 - 下载期间显示 Windows 任务栏进度
+- 启动器在线增量更新：只下载约 2-3 MB 的更新包，GitHub 优先，5 秒无响应自动切换官网
 - 导入启动器安装包进行原地覆盖升级
 - 绿色化运行：账号、存档、游戏文件与全部缓存都只写入安装目录，不污染 C 盘
 - 内置服务条款、隐私政策、个人信息清单和三方信息共享清单
@@ -23,13 +24,13 @@
 
 ### 安装版（推荐）
 
-下载 `xueCraft-Setup-1.5.3.exe`，运行后按照安装向导操作。安装版支持桌面快捷方式、开始菜单快捷方式和自定义安装目录。
+下载 `xueCraft-Setup-1.5.4.exe`，运行后按照安装向导操作。安装版支持桌面快捷方式、开始菜单快捷方式和自定义安装目录。
 
-**安装目录即数据目录**：你选择的安装文件夹（例如 `D:\Games\xueCraft`）会同时存放程序与全部数据，建议直接选在非 C 盘。
+**数据在安装目录内**：你选择的安装文件夹（例如 `D:\Games\xueCraft`）下的 `data` 子目录会存放全部数据，建议直接选在非 C 盘。
 
 ### 便携版
 
-下载 `xueCraft-1.5.3-portable.exe`，无需安装即可运行。数据保存在该 exe 所在文件夹的 `data` 子目录中，适合放在 U 盘或移动硬盘随身携带。
+下载 `xueCraft-1.5.4-portable.exe`，无需安装即可运行。数据保存在该 exe 所在文件夹的 `data` 子目录中，适合放在 U 盘或移动硬盘随身携带。
 
 首次启动时需要阅读并同意内置法律与隐私条款。若旧版本的更新器存在异常，可直接运行最新安装版覆盖安装，无需先卸载旧版。
 
@@ -40,6 +41,15 @@
 首次启动时会自动把旧版本遗留在 `%APPDATA%\xueCraft` 或 `%APPDATA%\TraeCraft` 的数据迁移过来，账号、存档与配置不会丢失。升级前请先关闭正在运行的旧版启动器，避免文件被占用导致迁移失败；若迁移失败，启动器会继续使用旧目录并弹窗提示，数据不受影响，关闭旧版启动器后重启即可完成迁移。
 
 > 注意：如果安装到了 `C:\Program Files` 等需要管理员权限的目录，启动器会提示目录不可写并退出。此时请以管理员身份运行，或重新安装到有写入权限的目录。
+
+### 在线更新
+
+在「设置 → 启动器更新」可手动检测更新，默认启动时也会自动检测。发现新版本会先询问，确认后才下载。
+
+- 更新包只包含启动器程序文件（`app.asar`，约 2-3 MB），不下载游戏版本、资源、存档或完整安装包。
+- 更新源优先 GitHub；超过 5 秒无响应自动切换到官网 `https://www.xclcore.com/updates/`。
+- 下载完成后立即重启即可完成替换；账号、存档与设置不会丢失。
+- 便携版不支持原地覆盖，会引导打开官网下载完整安装包。
 
 ## 本地开发
 

@@ -19,6 +19,7 @@ const state = {
   loadedLoaderMc: '',
   running: false,
   installing: false,
+  update: { checking: false, downloading: false, info: null },
   modrinth: {
     type: 'mod',
     query: '',
@@ -240,6 +241,9 @@ async function init() {
     await loadManifest('release');
     loadModrinthVersionFilter();
     searchModrinth(true);
+    if (state.config.autoCheckUpdate !== false) {
+      setTimeout(() => checkLauncherUpdate({ silent: true }), 1500);
+    }
   } catch (err) {
     toast(`初始化失败：${friendlyError(err)}`, 'error', 6000);
   }
@@ -914,6 +918,141 @@ async function applyUpdater(filePath) {
   }
 }
 
+/* ---------------- 启动器在线更新（只下载更新包） ---------------- */
+function setUpdateStatus(text) {
+  const el = $('#updateStatusText');
+  if (el) el.textContent = text;
+}
+
+function showUpdateDialog(info) {
+  const canDownload = info.packaged && !info.portable;
+  const reason = !info.packaged
+    ? '开发模式下不会执行在线更新，请在已安装的正式版本中使用。'
+    : info.portable
+      ? '当前为便携版，无法原地覆盖程序文件，请下载最新便携版。'
+      : '';
+  openModal(`
+    <div class="modal">
+      <div class="modal-head">
+        <div style="flex:1"><h3>发现新版本 v${esc(info.latest)}</h3><p>当前 v${esc(info.current)} · 更新来源 ${esc(info.sourceName || '更新服务器')}</p></div>
+        <button class="icon-btn" data-close-modal>×</button>
+      </div>
+      <div class="modal-section">
+        <p class="muted" style="font-size:12.5px;line-height:1.8">
+          更新包约 ${formatBytes(info.size)}，只替换启动器程序文件，不会下载游戏版本、资源或存档。<br>
+          下载完成后可立即重启安装；账号、存档与设置都保存在安装目录的 data 文件夹内，不会丢失。<br>
+          更新包优先从 GitHub 下载，超过 5 秒无响应会自动切换到官方网站。
+        </p>
+        ${info.notes ? `<p class="muted" style="font-size:12px;line-height:1.7;white-space:pre-wrap">${esc(info.notes)}</p>` : ''}
+        ${reason ? `<p class="hint">${esc(reason)}</p>` : ''}
+      </div>
+      <div class="modal-actions">
+        <button class="ghost-btn" data-close-modal>稍后</button>
+        ${
+          canDownload
+            ? '<button class="primary-btn" id="btnDownloadUpdate">下载更新包</button>'
+            : '<button class="primary-btn" id="btnOpenUpdateSite">打开官网下载</button>'
+        }
+      </div>
+    </div>`);
+}
+
+async function checkLauncherUpdate({ silent = false } = {}) {
+  if (state.update.checking || state.installing) return null;
+  state.update.checking = true;
+  setUpdateStatus('正在检测更新…');
+  setStatus('检查更新', 'busy');
+  try {
+    const result = await api.updater.check();
+    state.update.info = result;
+    if (!result.updateAvailable) {
+      const text = `已是最新版本 v${result.current}。`;
+      setUpdateStatus(text);
+      setStatus('已是最新');
+      if (!silent) toast(text, 'success', 3000);
+      return result;
+    }
+    setUpdateStatus(
+      `发现新版本 v${result.latest}（当前 v${result.current}），更新包约 ${formatBytes(result.size)}。`
+    );
+    setStatus('发现新版本');
+    showUpdateDialog(result);
+    return result;
+  } catch (err) {
+    const text = `检测更新失败：${friendlyError(err)}`;
+    setUpdateStatus(text);
+    setStatus(silent ? '就绪' : '检测失败', silent ? '' : 'error');
+    if (!silent) toast(text, 'error', 7000);
+    return null;
+  } finally {
+    state.update.checking = false;
+  }
+}
+
+function showInstallUpdateDialog(info) {
+  openModal(`
+    <div class="modal">
+      <div class="modal-head">
+        <div style="flex:1"><h3>更新包已就绪</h3><p>v${esc(info.version)}</p></div>
+        <button class="icon-btn" data-close-modal>×</button>
+      </div>
+      <div class="modal-section">
+        <p class="muted" style="font-size:12.5px;line-height:1.8">
+          点击「立即重启并更新」后，启动器会关闭，自动替换程序文件并重新打开。<br>
+          账号、存档与设置都保存在安装目录的 data 文件夹内，不会丢失。
+        </p>
+      </div>
+      <div class="modal-actions">
+        <button class="ghost-btn" data-close-modal>稍后重启</button>
+        <button class="primary-btn" id="btnInstallUpdate">立即重启并更新</button>
+      </div>
+    </div>`);
+}
+
+async function downloadLauncherUpdate() {
+  closeModal();
+  if (state.installing) {
+    toast('正在下载或安装，请等待当前任务完成', 'error');
+    return;
+  }
+  if (!beginInstall('更新启动器')) return;
+  state.update.downloading = true;
+  setUpdateStatus('正在连接更新服务器…');
+  showProgress({
+    scope: 'updater',
+    title: '启动器更新',
+    phase: 'download',
+    message: '正在连接更新服务器…',
+    bytesDone: 0,
+    bytesTotal: 0,
+  });
+  try {
+    const result = await api.updater.download();
+    hideProgressLater(400);
+    setUpdateStatus(`更新包 v${result.version} 已下载完成，重启后生效。`);
+    setInstalling(false);
+    setStatus('就绪');
+    showInstallUpdateDialog(result);
+  } catch (err) {
+    hideProgressLater(400);
+    setUpdateStatus(`更新失败：${friendlyError(err)}`);
+    toast(`更新失败：${friendlyError(err)}`, 'error', 8000);
+    setInstalling(false);
+    setStatus('就绪');
+  } finally {
+    state.update.downloading = false;
+  }
+}
+
+async function installLauncherUpdate() {
+  try {
+    await api.updater.install();
+    toast('正在重启并安装更新…', 'success', 4000);
+  } catch (err) {
+    toast(`安装更新失败：${friendlyError(err)}`, 'error', 8000);
+  }
+}
+
 /* ---------------- 启动 ---------------- */
 function appendConsole(line) {
   const box = $('#console1');
@@ -1001,6 +1140,7 @@ function renderSettingsValues() {
   $('#setMsClientId').value = c.msClientId || '';
   $('#setMirror').checked = c.useMirror !== false;
   $('#setIsolation').checked = c.isolation !== false;
+  $('#setAutoUpdate').checked = c.autoCheckUpdate !== false;
   $('#aboutRoot').textContent = state.info ? state.info.root : '-';
   $('#rootInfo').textContent = state.info ? state.info.root : '-';
 }
@@ -1022,6 +1162,7 @@ async function saveSettings() {
     isolation: $('#setIsolation').checked,
     javaPath: $('#setJavaPath').value,
     msClientId: $('#setMsClientId').value.trim() || '00000000402b5328',
+    autoCheckUpdate: $('#setAutoUpdate').checked,
   };
   if (patch.memoryMax < patch.memoryMin) {
     toast('最大内存不能小于最小内存', 'error');
@@ -1119,6 +1260,8 @@ function bindEvents() {
   $('#btnRefreshVersions').addEventListener('click', refreshVersions);
   $('#btnImportPack').addEventListener('click', pickPackFile);
   $('#btnImportUpdater').addEventListener('click', importUpdaterFile);
+  $('#btnCheckUpdate').addEventListener('click', () => checkLauncherUpdate());
+  $('#btnCheckUpdatePanel').addEventListener('click', () => checkLauncherUpdate());
 
   // 拖入 .mrpack：直接安装，或原地更新同名整合包；拖入 xueCraft 安装包：覆盖升级
   let dragDepth = 0;
@@ -1284,6 +1427,9 @@ function bindEvents() {
       loadWorldOptions(e.target.value);
     }
     if (e.target.id === 'mdInstall') installFromModal();
+    if (e.target.id === 'btnDownloadUpdate') downloadLauncherUpdate();
+    if (e.target.id === 'btnInstallUpdate') installLauncherUpdate();
+    if (e.target.id === 'btnOpenUpdateSite') api.updater.openSite();
   });
 
   $('#btnLoginBrowser').addEventListener('click', startBrowserLogin);
@@ -1371,6 +1517,14 @@ async function openLatestLog() {
 /* ---------------- 主进程事件 ---------------- */
 function subscribeEvents() {
   api.on('progress', (p) => {
+    // 更新检测阶段的文案直接显示在设置页，不弹出进度卡
+    if (p.scope === 'updater' && p.phase === 'check') {
+      if (p.message) {
+        setUpdateStatus(p.message);
+        setStatus(p.message.replace(/…$/, ''), 'busy');
+      }
+      return;
+    }
     showProgress(p);
     if (p.phase === 'done') {
       hideProgressLater(1100);

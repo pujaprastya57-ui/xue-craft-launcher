@@ -46,6 +46,7 @@
             <p class="subtitle" id="viewSubtitle">选择版本，一键进入世界</p>
           </div>
           <div class="top-actions">
+            <button class="ghost-btn" id="btnCheckUpdate">检测更新</button>
             <button class="ghost-btn" id="btnLogs">查看日志</button>
             <button class="ghost-btn" id="btnRefreshAll">刷新</button>
             <div class="status-pill" id="statusPill"><i></i><span>就绪</span></div>
@@ -312,15 +313,29 @@
               </div>
             </div>
             <div class="panel">
-              <div class="panel-head"><h2>启动器更新</h2><span class="muted">导入更新包覆盖升级</span></div>
+              <div class="panel-head"><h2>启动器更新</h2><span class="muted">在线更新优先 GitHub，5 秒无响应自动切换官网</span></div>
               <div class="about">
                 <div><span>当前版本</span><strong id="aboutVersion">xue Craft launcher</strong></div>
                 <div class="about-update-row">
                   <div>
-                    <span>更新方式</span>
-                    <strong>导入 <span class="mono">xueCraft-Setup-x.x.x.exe</span> 即可覆盖升级，无需先卸载旧版本；账号、存档与设置保留。也可直接把安装包拖进窗口。</strong>
+                    <span>在线更新</span>
+                    <strong id="updateStatusText">尚未检测。更新包只替换启动器程序文件，不下载游戏版本、资源或存档。</strong>
                   </div>
-                  <button class="primary-btn slim" id="btnImportUpdater">导入更新包</button>
+                  <button class="primary-btn slim" id="btnCheckUpdatePanel">检测更新</button>
+                </div>
+                <div class="about-update-row">
+                  <div>
+                    <span>自动更新</span>
+                    <label class="switch"><input type="checkbox" id="setAutoUpdate" checked /><span></span>
+                      启动时自动检测更新，发现新版本会先询问再下载</label>
+                  </div>
+                </div>
+                <div class="about-update-row">
+                  <div>
+                    <span>手动升级</span>
+                    <strong>导入 <span class="mono">xueCraft-Setup-x.x.x.exe</span> 覆盖安装，或直接拖进窗口。手动包为完整安装包，体积较大。</strong>
+                  </div>
+                  <button class="ghost-btn slim" id="btnImportUpdater">导入安装包</button>
                 </div>
                 <div><span>数据目录</span><strong class="mono" id="aboutRoot">-</strong></div>
                 <div><span>认证方式</span><strong>Microsoft OAuth（浏览器授权 / 设备代码）</strong></div>

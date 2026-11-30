@@ -31,6 +31,8 @@ const DEFAULT_CONFIG = {
   useMirror: true,
   selectedVersion: '',
   closeLauncherOnGameStart: false,
+  // 启动时自动检测启动器更新（发现新版本仍会先询问是否下载）
+  autoCheckUpdate: true,
   language: 'zh-CN',
   // 微软 OAuth 客户端 ID；官方启动器 ID 在部分环境下不可用时会自动回退到公共客户端
   msClientId: '00000000402b5328',

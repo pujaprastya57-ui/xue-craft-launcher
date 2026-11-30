@@ -3,7 +3,33 @@
 const { app, dialog, shell } = require('electron');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
+const fsp = fs.promises;
 const path = require('node:path');
+const crypto = require('node:crypto');
+const { Readable } = require('node:stream');
+const { pipeline } = require('node:stream/promises');
+const paths = require('./core/paths');
+const { USER_AGENT } = require('./core/http');
+const { extractZipFile } = require('./core/zip');
+
+const GITHUB_RELEASES =
+  'https://github.com/pujaprastya57-ui/xue-craft-launcher/releases/latest/download';
+const SITE_ORIGIN = 'https://www.xclcore.com';
+const SITE_UPDATES = `${SITE_ORIGIN}/updates`;
+
+/**
+ * 更新源顺序：GitHub 优先；超过 5 秒没有响应则自动回退到自建官网。
+ * 更新包只包含 app.asar，体积远小于完整安装包。
+ */
+const UPDATE_SOURCES = [
+  { id: 'github', name: 'GitHub', base: GITHUB_RELEASES, timeout: 5000 },
+  { id: 'site', name: '官方网站', base: SITE_UPDATES, timeout: 20000 },
+];
+
+/** 最近一次检测到的更新清单，供下载时复用 */
+let lastManifest = null;
+/** 检测阶段 GitHub 是否可用；不可用时下载直接走官网，避免重复等待 5 秒 */
+let githubReachable = null;
 
 /** 当前启动器版本 */
 function currentVersion() {
@@ -113,6 +139,7 @@ function launchInstaller(filePath) {
 
 /**
  * 导入并应用安装包：校验版本、向用户确认，确认后在退出时静默安装。
+ * 这是“手动导入安装包”的完整包更新方式；在线更新优先使用下方的小体积更新包。
  * @returns {{cancelled?: boolean, applying?: boolean, current: string, detected: string, newer: boolean}}
  */
 async function applyInstaller(filePath, { getWindow } = {}) {
@@ -162,10 +189,356 @@ async function applyInstaller(filePath, { getWindow } = {}) {
   return { applying: true, current, detected, newer };
 }
 
+/* ------------------------------------------------------------------ *
+ * 在线增量更新
+ * 官网 / GitHub 只托管 app.asar 压缩包（几 MB），不下载完整安装包。
+ * ------------------------------------------------------------------ */
+
+function formatBytes(bytes) {
+  const n = Number(bytes || 0);
+  if (!n) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let value = n;
+  let i = 0;
+  while (value >= 1024 && i < units.length - 1) {
+    value /= 1024;
+    i++;
+  }
+  return `${value.toFixed(i ? 1 : 0)} ${units[i]}`;
+}
+
+/** 便携版解压到临时目录运行，无法原地替换程序文件 */
+function isPortable() {
+  return Boolean(process.env.PORTABLE_EXECUTABLE_DIR || process.env.PORTABLE_EXECUTABLE_FILE);
+}
+
+/** 待安装更新包目录（与游戏数据同根，升级/重启都不会丢） */
+function pendingDir() {
+  return path.join(paths.root(), 'updater', 'pending');
+}
+
+/** 规范化更新清单，允许 zip 使用相对路径 */
+function normalizeManifest(raw, source) {
+  if (!raw || typeof raw !== 'object') throw new Error('更新清单格式无效');
+  const version = String(raw.version || '').trim();
+  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('更新清单缺少有效版本号');
+  const pkg = String(raw.zip || raw.package || '').trim();
+  if (!pkg) throw new Error('更新清单缺少更新包文件名');
+  const zipUrl = new URL(pkg, `${source.base}/`).toString();
+  return {
+    version,
+    notes: String(raw.notes || raw.changelog || '').trim(),
+    publishedAt: raw.publishedAt || '',
+    size: Number(raw.size || 0),
+    sha256: String(raw.sha256 || '').toLowerCase(),
+    zipUrl,
+    zipName: path.basename(new URL(zipUrl).pathname) || `xueCraft-${version}-update.zip`,
+    source: source.id,
+    sourceName: source.name,
+  };
+}
+
+async function fetchManifest(source) {
+  const controller = new AbortController();
+  // 先限制响应头时间（GitHub 5 秒），拿到响应后再限制清单正文读取时间
+  let timer = setTimeout(() => controller.abort(), source.timeout);
+  try {
+    const res = await fetch(`${source.base}/latest.json?t=${Date.now()}`, {
+      signal: controller.signal,
+      headers: { 'User-Agent': USER_AGENT, 'Cache-Control': 'no-cache' },
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText}`);
+    clearTimeout(timer);
+    timer = setTimeout(() => controller.abort(), 15000);
+    return normalizeManifest(await res.json(), source);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * 检测更新：GitHub 优先，5 秒无响应自动回退官网。
+ * @param {{onStatus?: (s:object)=>void}} options
+ */
+async function checkForUpdates({ onStatus } = {}) {
+  const current = currentVersion();
+  let lastError = null;
+
+  for (let i = 0; i < UPDATE_SOURCES.length; i++) {
+    const source = UPDATE_SOURCES[i];
+    try {
+      if (onStatus) {
+        onStatus({
+          phase: 'check',
+          source: source.id,
+          message: `正在从 ${source.name} 检测更新…`,
+        });
+      }
+      const manifest = await fetchManifest(source);
+      if (source.id === 'github') githubReachable = true;
+      const updateAvailable = compareVersion(manifest.version, current) > 0;
+      if (updateAvailable) lastManifest = manifest;
+      else lastManifest = null;
+      return {
+        current,
+        latest: manifest.version,
+        updateAvailable,
+        notes: manifest.notes,
+        size: manifest.size,
+        source: manifest.source,
+        sourceName: manifest.sourceName,
+        portable: isPortable(),
+        packaged: app.isPackaged,
+      };
+    } catch (err) {
+      lastError = err;
+      if (source.id === 'github') githubReachable = false;
+      if (onStatus && i < UPDATE_SOURCES.length - 1) {
+        onStatus({
+          phase: 'check',
+          source: source.id,
+          message: `${source.name} ${/abort/i.test(err.name + err.message) ? '5 秒内未响应' : '检测失败'}，正在切换到官方网站…`,
+        });
+      }
+    }
+  }
+
+  throw new Error(`无法连接更新服务器（${lastError ? lastError.message : '网络不可用'}）`);
+}
+
+/** 安装目录是否可写（每用户安装默认可写；Program Files 可能需要管理员） */
+async function canWriteResources() {
+  const probe = path.join(process.resourcesPath, `.xuecraft-write-${process.pid}`);
+  try {
+    await fsp.writeFile(probe, 'ok');
+    await fsp.rm(probe, { force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 下载文件，响应头/数据块超时都会中止，便于切换更新源 */
+async function downloadToFile(
+  url,
+  dest,
+  { timeout = 15000, idleTimeout = 15000, expectedSize = 0, onProgress } = {}
+) {
+  const controller = new AbortController();
+  let timer = setTimeout(() => controller.abort(), timeout);
+  const arm = (ms) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => controller.abort(), ms);
+  };
+  const tmp = `${dest}.part`;
+
+  try {
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: { 'User-Agent': USER_AGENT, 'Cache-Control': 'no-cache' },
+    });
+    arm(Math.max(timeout, idleTimeout));
+    if (!res.ok || !res.body) throw new Error(`HTTP ${res.status} ${res.statusText}`);
+
+    const total = Number(res.headers.get('content-length') || expectedSize || 0);
+    let done = 0;
+    const hash = crypto.createHash('sha256');
+    const body = Readable.fromWeb(res.body);
+
+    body.on('data', (chunk) => {
+      done += chunk.length;
+      hash.update(chunk);
+      arm(idleTimeout);
+      if (onProgress) onProgress({ done, total });
+    });
+    await pipeline(body, fs.createWriteStream(tmp));
+    await fsp.rename(tmp, dest);
+    return { size: done, sha256: hash.digest('hex') };
+  } catch (err) {
+    await fsp.rm(tmp, { force: true }).catch(() => {});
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * 下载更新包（只含 app.asar）。
+ * GitHub 优先，失败或 5 秒无响应自动回退官网。
+ */
+async function downloadUpdate({ onStatus, onProgress } = {}) {
+  if (process.platform !== 'win32') throw new Error('当前平台不支持在线更新');
+  if (!app.isPackaged) throw new Error('开发模式不支持在线更新，请在已安装的正式版本中使用');
+  if (isPortable()) throw new Error('便携版不支持在线覆盖更新，请从官网下载最新便携版');
+
+  const current = currentVersion();
+  if (!lastManifest || compareVersion(lastManifest.version, current) <= 0) {
+    throw new Error('没有可用的更新，请先检测更新');
+  }
+  if (!(await canWriteResources())) {
+    throw new Error('当前安装目录不可写，请以管理员身份运行启动器，或从官网下载最新安装版覆盖安装');
+  }
+
+  const dir = pendingDir();
+  await fsp.rm(dir, { recursive: true, force: true });
+  await fsp.mkdir(dir, { recursive: true });
+
+  let manifest = lastManifest;
+  let packagePath = '';
+  let lastError = null;
+
+  for (let i = 0; i < UPDATE_SOURCES.length; i++) {
+    const source = UPDATE_SOURCES[i];
+    // 检测阶段已确认 GitHub 不可用时直接跳过
+    if (source.id === 'github' && githubReachable === false) continue;
+    try {
+      // 回退到官网时重新读取该源的清单，避免文件名/版本不一致
+      if (source.id !== lastManifest.source) {
+        if (onStatus) {
+          onStatus({ phase: 'download', source: source.id, message: `正在从 ${source.name} 准备更新包…` });
+        }
+        manifest = await fetchManifest(source);
+        if (compareVersion(manifest.version, current) <= 0) {
+          throw new Error('该更新源没有更高版本');
+        }
+      }
+
+      if (onStatus) {
+        onStatus({
+          phase: 'download',
+          source: source.id,
+          message: `正在从 ${source.name} 下载更新包${manifest.size ? `（约 ${formatBytes(manifest.size)}）` : ''}…`,
+        });
+      }
+
+      packagePath = path.join(dir, manifest.zipName.replace(/[\\/]/g, '_'));
+      const info = await downloadToFile(manifest.zipUrl, packagePath, {
+        timeout: source.timeout,
+        idleTimeout: source.timeout,
+        expectedSize: manifest.size,
+        onProgress: (p) =>
+          onProgress && onProgress({ ...p, sourceName: source.name, version: manifest.version }),
+      });
+
+      if (manifest.sha256 && info.sha256 !== manifest.sha256) {
+        throw new Error('更新包 SHA-256 校验失败');
+      }
+      if (manifest.size && info.size !== manifest.size) {
+        throw new Error('更新包大小不一致，可能未下载完整');
+      }
+
+      lastManifest = manifest;
+      lastError = null;
+      break;
+    } catch (err) {
+      lastError = err;
+      if (packagePath) await fsp.rm(packagePath, { force: true }).catch(() => {});
+      packagePath = '';
+      if (onStatus && i < UPDATE_SOURCES.length - 1) {
+        onStatus({
+          phase: 'download',
+          source: source.id,
+          message: `${source.name} 下载失败，正在切换到官方网站…`,
+        });
+      }
+    }
+  }
+
+  if (!packagePath) {
+    throw new Error(`更新包下载失败：${lastError ? lastError.message : '未知错误'}`);
+  }
+
+  if (onStatus) onStatus({ phase: 'extract', message: '正在解压更新包…' });
+  const payloadDir = path.join(dir, 'payload');
+  await fsp.mkdir(payloadDir, { recursive: true });
+  await extractZipFile(packagePath, payloadDir);
+
+  const asarPath = path.join(payloadDir, 'app.asar');
+  try {
+    await fsp.access(asarPath);
+  } catch {
+    throw new Error('更新包内容无效：未找到 app.asar');
+  }
+  await fsp.rm(packagePath, { force: true }).catch(() => {});
+
+  const state = {
+    version: manifest.version,
+    notes: manifest.notes || '',
+    asarPath,
+    resourcesPath: process.resourcesPath,
+    exePath: process.execPath,
+    downloadedAt: new Date().toISOString(),
+  };
+  await fsp.writeFile(path.join(dir, 'pending.json'), JSON.stringify(state, null, 2), 'utf8');
+
+  if (onStatus) {
+    onStatus({ phase: 'done', message: `更新包 v${manifest.version} 已下载完成，重启后生效` });
+  }
+  return { ready: true, version: state.version, notes: state.notes, size: manifest.size };
+}
+
+/**
+ * 重启并在后台替换 app.asar。
+ * Electron 退出后才能覆盖正在使用的 asar，因此由独立 PowerShell 进程等待主进程退出。
+ */
+function launchApplyHelper(dir, state) {
+  const q = (v) => `'${String(v).replace(/'/g, "''")}'`;
+  const target = path.join(state.resourcesPath, 'app.asar');
+  const script = [
+    `$targetPid = ${process.pid}`,
+    `$src = ${q(state.asarPath)}`,
+    `$dst = ${q(target)}`,
+    `$exe = ${q(state.exePath)}`,
+    `$pending = ${q(dir)}`,
+    'while (Get-Process -Id $targetPid -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 400 }',
+    'Start-Sleep -Milliseconds 700',
+    'for ($i = 0; $i -lt 30; $i++) { try { Copy-Item -LiteralPath $src -Destination $dst -Force -ErrorAction Stop; break } catch { Start-Sleep -Milliseconds 500 } }',
+    'Remove-Item -LiteralPath $pending -Recurse -Force -ErrorAction SilentlyContinue',
+    'Start-Process -FilePath $exe',
+  ].join('; ');
+
+  const child = spawn(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', script],
+    { detached: true, stdio: 'ignore', windowsHide: true }
+  );
+  child.on('error', (err) => console.error('[xueCraft] 启动更新助手失败:', err));
+  child.unref();
+}
+
+/** 安装已下载的更新包并重启 */
+async function installDownloadedUpdate() {
+  const dir = pendingDir();
+  let state;
+  try {
+    state = JSON.parse(await fsp.readFile(path.join(dir, 'pending.json'), 'utf8'));
+  } catch {
+    throw new Error('没有已下载的更新包，请先检测并下载更新');
+  }
+  if (!state.asarPath || !state.resourcesPath) throw new Error('更新包状态损坏，请重新下载');
+  try {
+    await fsp.access(state.asarPath);
+  } catch {
+    throw new Error('更新包文件已丢失，请重新下载');
+  }
+  if (compareVersion(state.version, currentVersion()) <= 0) {
+    throw new Error('更新包版本不高于当前版本');
+  }
+
+  launchApplyHelper(dir, state);
+  setTimeout(() => app.exit(0), 900);
+  return { applying: true, version: state.version };
+}
+
 module.exports = {
   currentVersion,
   compareVersion,
   detectInstallerVersion,
   isLikelyInstaller,
   applyInstaller,
+  checkForUpdates,
+  downloadUpdate,
+  installDownloadedUpdate,
+  isPortable,
+  SITE_ORIGIN,
 };
