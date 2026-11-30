@@ -217,6 +217,26 @@ function pendingDir() {
   return path.join(paths.root(), 'updater', 'pending');
 }
 
+/**
+ * 每次下载/导入使用独立子目录，避免旧更新包被占用时 rmdir 抛 EBUSY 导致更新失败。
+ * 旧目录只做尽力清理，删不掉就留着，不影响本次更新。
+ */
+async function createPendingRun() {
+  const base = pendingDir();
+  await fsp.mkdir(base, { recursive: true });
+  const run = path.join(base, `run-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`);
+  await fsp.mkdir(run, { recursive: true });
+  try {
+    for (const name of await fsp.readdir(base)) {
+      if (name === path.basename(run) || name === 'pending.json') continue;
+      await fsp.rm(path.join(base, name), { recursive: true, force: true }).catch(() => {});
+    }
+  } catch {
+    /* 旧目录清理失败忽略 */
+  }
+  return run;
+}
+
 /** 规范化更新清单，允许 zip 使用相对路径 */
 function normalizeManifest(raw, source) {
   if (!raw || typeof raw !== 'object') throw new Error('更新清单格式无效');
@@ -379,9 +399,7 @@ async function downloadUpdate({ onStatus, onProgress } = {}) {
     throw new Error('当前安装目录不可写，请以管理员身份运行启动器，或从官网下载最新安装版覆盖安装');
   }
 
-  const dir = pendingDir();
-  await fsp.rm(dir, { recursive: true, force: true });
-  await fsp.mkdir(dir, { recursive: true });
+  const dir = await createPendingRun();
 
   let manifest = lastManifest;
   let packagePath = '';
@@ -469,7 +487,7 @@ async function downloadUpdate({ onStatus, onProgress } = {}) {
     exePath: process.execPath,
     downloadedAt: new Date().toISOString(),
   };
-  await fsp.writeFile(path.join(dir, 'pending.json'), JSON.stringify(state, null, 2), 'utf8');
+  await fsp.writeFile(path.join(pendingDir(), 'pending.json'), JSON.stringify(state, null, 2), 'utf8');
 
   if (onStatus) {
     onStatus({ phase: 'done', message: `更新包 v${manifest.version} 已下载完成，重启后生效` });
@@ -523,9 +541,7 @@ async function prepareUpdatePackage(filePath) {
     throw new Error('当前安装目录不可写，请以管理员身份运行启动器，或下载完整安装版覆盖安装');
   }
 
-  const dir = pendingDir();
-  await fsp.rm(dir, { recursive: true, force: true });
-  await fsp.mkdir(dir, { recursive: true });
+  const dir = await createPendingRun();
   const payloadDir = path.join(dir, 'payload');
   await fsp.mkdir(payloadDir, { recursive: true });
   await extractZipFile(filePath, payloadDir);
@@ -561,7 +577,7 @@ async function prepareUpdatePackage(filePath) {
     exePath: process.execPath,
     importedAt: new Date().toISOString(),
   };
-  await fsp.writeFile(path.join(dir, 'pending.json'), JSON.stringify(state, null, 2), 'utf8');
+  await fsp.writeFile(path.join(pendingDir(), 'pending.json'), JSON.stringify(state, null, 2), 'utf8');
   return { ready: true, version, sameVersion: compareVersion(version, current) === 0 };
 }
 

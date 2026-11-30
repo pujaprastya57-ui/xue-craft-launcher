@@ -170,7 +170,7 @@ async function main() {
   const sha256 = crypto.createHash('sha256').update(zip).digest('hex');
   const notes =
     arg('notes') ||
-    `xue Craft launcher ${VERSION}：新增设置页「导入更新包」，在线更新失败时可手动导入 zip 自动校验并重启替换，无需覆盖文件。`;
+    `xue Craft launcher ${VERSION}：修复更新包被占用导致的 EBUSY 错误，并保留设置页「导入更新包」手动兜底。`;
 
   const manifest = {
     version: VERSION,

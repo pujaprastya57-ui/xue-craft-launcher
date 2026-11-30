@@ -24,9 +24,11 @@ let LAUNCHER_ROOT = path.join(INSTALL_DIR, 'data');
 
 // 旧版本的数据位置，仅用于读取并迁移，不再作为写入目标
 const LEGACY_ROOTS = [
+  // 1.5.4 早期构建曾把数据放在安装目录的 xueCraft 子目录，必须优先迁移，避免老用户丢档
+  path.join(INSTALL_DIR, 'xueCraft'),
   path.join(app.getPath('appData'), 'xueCraft'),
   path.join(app.getPath('appData'), 'TraeCraft'),
-];
+].filter((dir) => path.resolve(dir) !== path.resolve(LAUNCHER_ROOT));
 
 /** 判断目录里是否真的存在用户数据（区别于只有 config/缓存的空壳目录） */
 function hasUserData(dir) {
@@ -46,7 +48,10 @@ function hasUserData(dir) {
 /** 把 src 下的内容逐项移动到 dest，已存在的文件不覆盖；跨盘时退化为复制后删除 */
 function moveDirContents(src, dest) {
   fs.mkdirSync(dest, { recursive: true });
+  // 更新缓存/日志不属于用户数据，且可能被正在运行的旧版占用，迁移时直接跳过
+  const skip = new Set(['updater', '.cache', '.temp', 'logs']);
   for (const entry of fs.readdirSync(src)) {
+    if (skip.has(entry)) continue;
     const s = path.join(src, entry);
     const d = path.join(dest, entry);
     if (fs.existsSync(d)) continue;
