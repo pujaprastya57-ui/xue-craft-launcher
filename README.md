@@ -2,6 +2,9 @@
 
 当前最新版本：v1.5.8
 
+> ⚠️ **重要：v1.5.8 以前的版本已不再适用，请立即更新。**
+> v1.5.6 及更早版本存在两个严重问题：每次更新会清空安装目录内的 `data` 文件夹，导致已下载游戏和登录状态永久丢失；同时在线更新偶发提示"未找到 app.asar"。只有 **v1.5.7+** 修复了这两个问题，其中 v1.5.7 修复数据目录外置，v1.5.8 修复更新包校验逻辑。如果继续使用旧版本，未来任何更新都可能再次造成存档丢失。请直接下载最新安装版覆盖安装，账号与游戏会自动迁移保留。
+
 基于 Electron 的第三方非官方 Minecraft Windows 启动器，提供微软正版账号登录、游戏版本管理、加载器安装、Modrinth 资源检索与整合包更新等功能。
 
 [下载最新发行版](https://github.com/pujaprastya57-ui/xue-craft-launcher/releases/latest) · [查看 v1.5.8 发布说明](https://github.com/pujaprastya57-ui/xue-craft-launcher/releases/tag/v1.5.8) · [☕ 爱发电支持](https://ifdian.net/a/nxueingnb)
