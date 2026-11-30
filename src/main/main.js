@@ -129,6 +129,7 @@ function isLauncherDataDir(dir) {
   try {
     if (fs.existsSync(path.join(dir, DATA_MARKER))) return true;
     if (fs.existsSync(path.join(dir, 'accounts.json'))) return true;
+    if (fs.existsSync(path.join(dir, 'login', 'accounts.json'))) return true;
     if (fs.existsSync(path.join(dir, 'config.json'))) return true;
     return false;
   } catch {
@@ -140,10 +141,14 @@ function isLauncherDataDir(dir) {
 function hasUserData(dir) {
   try {
     if (!fs.existsSync(dir)) return false;
-    if (fs.existsSync(path.join(dir, 'accounts.json'))) return true;
-    for (const name of ['versions', 'libraries', 'assets', 'runtime', 'game']) {
-      const sub = path.join(dir, name);
-      if (fs.existsSync(sub) && fs.readdirSync(sub).length > 0) return true;
+    if (fs.existsSync(path.join(dir, 'login', 'accounts.json'))) return true;
+    // 兼容新旧两种布局：旧版直接把 versions/accounts.json 放在数据根目录
+    for (const sub of [dir, path.join(dir, 'minecraft')]) {
+      if (fs.existsSync(path.join(sub, 'accounts.json'))) return true;
+      for (const name of ['versions', 'libraries', 'assets', 'runtime', 'game']) {
+        const item = path.join(sub, name);
+        if (fs.existsSync(item) && fs.readdirSync(item).length > 0) return true;
+      }
     }
     return false;
   } catch {
@@ -236,6 +241,47 @@ if (migrationOk) {
   }
 }
 
+/**
+ * 把数据根目录整理为两类独立的数据文件夹：
+ *   minecraft/  版本、依赖、资源、Java、游戏目录与日志
+ *   login/      账号与登录凭据
+ * 旧版（1.6.1 及以前）把这些内容直接放在数据根目录，这里做一次性搬迁；
+ * 已存在同名目标时保留目标、不覆盖，搬迁失败也不会删除原数据。
+ */
+function migrateDataLayout() {
+  const gameRootDir = path.join(LAUNCHER_ROOT, 'minecraft');
+  const loginRootDir = path.join(LAUNCHER_ROOT, 'login');
+  try {
+    fs.mkdirSync(gameRootDir, { recursive: true });
+    fs.mkdirSync(loginRootDir, { recursive: true });
+  } catch {
+    return;
+  }
+  const moveEntry = (from, to) => {
+    if (!fs.existsSync(from) || fs.existsSync(to)) return;
+    for (let i = 0; i < 4; i++) {
+      try {
+        fs.renameSync(from, to);
+        return;
+      } catch {
+        try {
+          fs.cpSync(from, to, { recursive: true, force: false });
+          fs.rmSync(from, { recursive: true, force: true });
+          return;
+        } catch (err) {
+          if (err.code === 'ENOENT') return;
+        }
+      }
+      try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300 * (i + 1)); } catch (_) {}
+    }
+  };
+  for (const name of ['versions', 'libraries', 'assets', 'runtime', 'game', 'logs']) {
+    moveEntry(path.join(LAUNCHER_ROOT, name), path.join(gameRootDir, name));
+  }
+  moveEntry(path.join(LAUNCHER_ROOT, 'accounts.json'), path.join(loginRootDir, 'accounts.json'));
+}
+migrateDataLayout();
+
 // 所有 Electron / Chromium 缓存同样落在数据根目录内（随数据一起保留，更新不丢）
 const CACHE_DIR = path.join(LAUNCHER_ROOT, '.cache');
 const TEMP_DIR = path.join(LAUNCHER_ROOT, '.temp');
@@ -247,7 +293,7 @@ try { fs.writeFileSync(path.join(LAUNCHER_ROOT, DATA_MARKER), 'xueCraft launcher
 app.setPath('userData', CACHE_DIR);
 app.setPath('cache', CACHE_DIR);
 app.setPath('crashDumps', path.join(CACHE_DIR, 'crashDumps'));
-app.setPath('logs', path.join(LAUNCHER_ROOT, 'logs'));
+app.setPath('logs', path.join(LAUNCHER_ROOT, 'minecraft', 'logs'));
 app.setPath('temp', TEMP_DIR);
 
 /** 检测数据目录是否可写（例如被装到 Program Files 时普通权限无法写入） */
@@ -294,8 +340,13 @@ function sanitizeConfig() {
       const g = path.resolve(cfg.gameDir);
       const root = path.resolve(paths.root());
       const underRoot = g === root || g.startsWith(root + path.sep);
-      if (!underRoot && !fs.existsSync(g)) {
-        paths.saveConfig({ gameDir: path.join(paths.root(), 'game') });
+      const newDefault = path.join(paths.gameRoot(), 'game');
+      // 旧布局的默认游戏目录：数据根/game。搬迁到 minecraft/game 后同步改写配置
+      const legacyDefault = path.join(paths.root(), 'game');
+      if (g === path.resolve(legacyDefault) && !fs.existsSync(legacyDefault)) {
+        paths.saveConfig({ gameDir: newDefault });
+      } else if (!underRoot && !fs.existsSync(g)) {
+        paths.saveConfig({ gameDir: newDefault });
       }
     }
   } catch {

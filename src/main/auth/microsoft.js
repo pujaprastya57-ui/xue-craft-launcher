@@ -28,7 +28,7 @@ function setVault(impl) {
 }
 
 function accountsPath() {
-  return path.join(paths.root(), 'accounts.json');
+  return path.join(paths.loginRoot(), 'accounts.json');
 }
 
 async function readStore() {

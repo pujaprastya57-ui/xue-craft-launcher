@@ -160,6 +160,8 @@ function registerIpc(getWindow) {
     const accounts = await microsoft.listAccounts();
     return {
       root: paths.root(),
+      minecraftDir: paths.gameRoot(),
+      loginDir: paths.loginRoot(),
       config,
       accounts: accounts.accounts,
       activeId: accounts.activeId,

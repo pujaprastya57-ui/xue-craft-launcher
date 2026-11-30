@@ -94,7 +94,7 @@ function runInstallerJar(javaPath, jarPath, targetDir, { report } = {}) {
 }
 
 async function ensureLauncherProfiles() {
-  const file = path.join(paths.root(), 'launcher_profiles.json');
+  const file = path.join(paths.dirs.gameRoot(), 'launcher_profiles.json');
   if (!fs.existsSync(file)) {
     await fsp.writeFile(
       file,
@@ -142,7 +142,7 @@ async function installForgeLike({
 
   await ensureLauncherProfiles();
   if (report) report({ phase: 'loader', message: '正在运行官方安装器（可能需要几分钟）' });
-  await runInstallerJar(javaInfo.path, jarPath, paths.root(), { report });
+  await runInstallerJar(javaInfo.path, jarPath, paths.dirs.gameRoot(), { report });
 
   const expectedId = isNeo ? `neoforge-${artifactVersion}` : `${mcVersion}-forge-${artifactVersion.replace(`${mcVersion}-`, '')}`;
   const versionDir = path.join(paths.dirs.versions(), expectedId);

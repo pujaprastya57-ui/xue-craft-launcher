@@ -5,15 +5,21 @@ const fsp = fs.promises;
 const path = require('node:path');
 
 /**
- * 启动器数据目录结构（root 下）：
- *   versions/<id>/<id>.json   版本清单与版本隔离的游戏目录
- *   libraries/                Minecraft 依赖库
- *   assets/                   资源文件（indexes + objects）
- *   runtime/                  自动下载的 Java 运行时
- *   logs/                     游戏与启动器日志
- *   config.json               启动器配置
- *   accounts.json             账号数据（经 safeStorage 加密）
+ * 启动器数据目录结构（root 下按三类内容分开存放）：
+ *   minecraft/                 Minecraft 数据文件夹（更新时全程保留）
+ *     versions/<id>/           版本清单与版本隔离的游戏目录
+ *     libraries/               Minecraft 依赖库
+ *     assets/                  资源文件（indexes + objects）
+ *     runtime/                 自动下载的 Java 运行时
+ *     game/                    关闭版本隔离时的共享游戏目录
+ *     logs/                    游戏与启动器日志
+ *   login/                     用户登录数据文件夹（更新时全程保留）
+ *     accounts.json            账号数据（经 safeStorage 加密）
+ *   config.json                启动器配置（不随更新改动）
  */
+const MATERIAL_DIR = 'minecraft';
+const LOGIN_DIR = 'login';
+
 const state = {
   root: '',
   config: null,
@@ -53,16 +59,28 @@ function ensureDirSync(dir) {
   return dir;
 }
 
+/** Minecraft 数据文件夹：版本、依赖、资源、Java、游戏目录与日志 */
+function gameRoot() {
+  return ensureDirSync(path.join(root(), MATERIAL_DIR));
+}
+
+/** 用户登录数据文件夹：账号与登录凭据 */
+function loginRoot() {
+  return ensureDirSync(path.join(root(), LOGIN_DIR));
+}
+
 const dirs = {
   root,
-  versions: () => ensureDirSync(path.join(root(), 'versions')),
-  version: (id) => ensureDirSync(path.join(root(), 'versions', id)),
-  libraries: () => ensureDirSync(path.join(root(), 'libraries')),
-  assets: () => ensureDirSync(path.join(root(), 'assets')),
-  objects: () => ensureDirSync(path.join(root(), 'assets', 'objects')),
-  indexes: () => ensureDirSync(path.join(root(), 'assets', 'indexes')),
-  runtime: () => ensureDirSync(path.join(root(), 'runtime')),
-  logs: () => ensureDirSync(path.join(root(), 'logs')),
+  gameRoot,
+  loginRoot,
+  versions: () => ensureDirSync(path.join(gameRoot(), 'versions')),
+  version: (id) => ensureDirSync(path.join(gameRoot(), 'versions', id)),
+  libraries: () => ensureDirSync(path.join(gameRoot(), 'libraries')),
+  assets: () => ensureDirSync(path.join(gameRoot(), 'assets')),
+  objects: () => ensureDirSync(path.join(gameRoot(), 'assets', 'objects')),
+  indexes: () => ensureDirSync(path.join(gameRoot(), 'assets', 'indexes')),
+  runtime: () => ensureDirSync(path.join(gameRoot(), 'runtime')),
+  logs: () => ensureDirSync(path.join(gameRoot(), 'logs')),
 };
 
 function configPath() {
@@ -78,7 +96,7 @@ function loadConfig() {
   } catch {
     // 首次运行或配置损坏时使用默认值
   }
-  if (!cfg.gameDir) cfg.gameDir = path.join(root(), 'game');
+  if (!cfg.gameDir) cfg.gameDir = path.join(gameRoot(), 'game');
   state.config = cfg;
   return cfg;
 }
@@ -130,6 +148,8 @@ module.exports = {
   DEFAULT_CONFIG,
   init,
   root,
+  gameRoot,
+  loginRoot,
   dirs,
   configPath,
   loadConfig,

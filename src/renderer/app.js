@@ -243,6 +243,8 @@ async function init() {
         : state.versions[0]?.id) || '';
     $('#rootInfo').textContent = info.root;
     $('#aboutRoot').textContent = info.root;
+    if ($('#aboutMinecraft')) $('#aboutMinecraft').textContent = info.minecraftDir || '-';
+    if ($('#aboutLogin')) $('#aboutLogin').textContent = info.loginDir || '-';
     $('#footerVersion').textContent = `xue Craft v${info.appVersion || '1.1.0'} · 正版登录`;
     $('#aboutVersion').textContent = `xue Craft launcher ${info.appVersion || '1.1.0'}`;
     renderJavaInfo(info.java || []);
@@ -965,8 +967,8 @@ function showUpdateDialog(info) {
       </div>
       <div class="modal-section">
         <p class="muted" style="font-size:12.5px;line-height:1.8">
-          更新包约 ${formatBytes(info.size)}，只替换启动器程序文件，不会下载游戏版本、资源或存档。<br>
-          下载完成后可立即重启安装；账号、游戏、存档与设置都保存在独立的数据目录中（位置见「设置 → 数据目录」），更新不会丢失。<br>
+          更新包约 ${formatBytes(info.size)}，只替换启动器程序文件，不会下载或改动游戏版本、资源与存档。<br>
+          账号在 login 文件夹、游戏数据在 minecraft 文件夹，两者全程保留，重启后自动重新加载（位置见「设置 → 数据目录」）。<br>
           更新包优先从 GitHub 下载，超过 5 秒无响应会自动切换到官方网站。
         </p>
         ${info.notes ? `<p class="muted" style="font-size:12px;line-height:1.7;white-space:pre-wrap">${esc(info.notes)}</p>` : ''}
@@ -1025,7 +1027,7 @@ function showInstallUpdateDialog(info) {
       <div class="modal-section">
         <p class="muted" style="font-size:12.5px;line-height:1.8">
           点击「立即重启并更新」后，启动器会关闭，自动替换程序文件并重新打开。<br>
-          账号、游戏、存档与设置都保存在独立的数据目录中，更新或重装都不会丢失。数据目录位置见「设置 → 数据目录」。
+          账号（login 文件夹）与游戏数据（minecraft 文件夹）全程保留，重启后自动重新加载，更新或重装都不会丢失。数据目录位置见「设置 → 数据目录」。
         </p>
       </div>
       <div class="modal-actions">

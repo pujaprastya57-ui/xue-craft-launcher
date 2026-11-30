@@ -1,13 +1,13 @@
 # xue Craft launcher
 
-当前最新版本：v1.6.1
+当前最新版本：v1.6.2
 
-> ⚠️ **重要：v1.6.0 及更早版本已停止更新，请升级到 v1.6.1。**
-> v1.5.8 及更早版本已全部停止使用并下架（发行版与代码标签均已从 GitHub 删除，官网不再提供下载）；v1.5.9 与 v1.6.0 仅作 GitHub 归档保留，官网不再提供。v1.6.0 及更早版本的在线更新与导入更新包会报"未找到 app.asar"（Electron 把 `.asar` 路径当成压缩包目录），已在 v1.6.1 修复；这些旧版无法通过更新包自行升级，请直接下载 v1.6.1 安装版覆盖安装，账号与游戏会自动保留。
+> ⚠️ **重要：v1.6.0 及更早版本已停止更新，请升级到 v1.6.2。**
+> v1.5.8 及更早版本已全部停止使用并下架（发行版与代码标签均已从 GitHub 删除，官网不再提供下载）；v1.5.9 与 v1.6.0 仅作 GitHub 归档保留，官网不再提供。v1.6.0 及更早版本的在线更新与导入更新包会报"未找到 app.asar"（Electron 把 `.asar` 路径当成压缩包目录），已在 v1.6.1 修复；这些旧版无法通过更新包自行升级，请直接下载 v1.6.2 安装版覆盖安装，账号与游戏会自动保留。
 
 基于 Electron 的第三方非官方 Minecraft Windows 启动器，提供微软正版账号登录、游戏版本管理、加载器安装、Modrinth 资源检索与整合包更新等功能。
 
-[下载最新发行版](https://github.com/pujaprastya57-ui/xue-craft-launcher/releases/latest) · [查看 v1.6.1 发布说明](https://github.com/pujaprastya57-ui/xue-craft-launcher/releases/tag/v1.6.1) · [☕ 爱发电支持](https://ifdian.net/a/nxueingnb)
+[下载最新发行版](https://github.com/pujaprastya57-ui/xue-craft-launcher/releases/latest) · [查看 v1.6.2 发布说明](https://github.com/pujaprastya57-ui/xue-craft-launcher/releases/tag/v1.6.2) · [☕ 爱发电支持](https://ifdian.net/a/nxueingnb)
 
 ## 功能
 
@@ -19,6 +19,7 @@
 - 安装与下载任务互斥，避免游戏文件未就绪时重复启动
 - 下载期间显示 Windows 任务栏进度
 - 启动器在线增量更新：只下载约 2-3 MB 的更新包，GitHub 优先，5 秒无响应自动切换官网
+- 更新只替换程序文件，Minecraft 数据（`minecraft/`）与登录数据（`login/`）全程保留，重启后自动重新识别加载
 - 设置页支持导入官网下载的增量更新包（zip），自动校验并重启替换，无需手动覆盖文件
 - 修复更新时旧更新包被占用导致的 EBUSY 错误，以及 `app.asar` 被误判为压缩包目录导致更新包校验失败的问题
 - 导入启动器安装包进行原地覆盖升级
@@ -29,21 +30,22 @@
 
 ### 安装版（推荐）
 
-下载 `xueCraft-Setup-1.6.1.exe`，运行后按照安装向导操作。安装版支持桌面快捷方式、开始菜单快捷方式和自定义安装目录。
+下载 `xueCraft-Setup-1.6.2.exe`，运行后按照安装向导操作。安装版支持桌面快捷方式、开始菜单快捷方式和自定义安装目录。
 
-**数据在安装目录旁边**：安装目录的上一级会创建 `xueCraft` 数据文件夹。例如安装到 `D:\Games\xueCraft launcher`，数据就存放在 `D:\Games\xueCraft`。建议选在非系统盘；若上一级目录不可写，会自动改用 `%APPDATA%\xueCraft-data`；若安装目录本身就叫 `xueCraft`（会与数据目录重合），数据同样改用旁边的 `xueCraft-data`。
+**数据在安装目录旁边**：安装目录的上一级会创建 `xueCraft` 数据文件夹，内部再分为 `minecraft`（游戏数据）与 `login`（登录数据）两个独立文件夹。例如安装到 `D:\Games\xueCraft launcher`，数据就存放在 `D:\Games\xueCraft`。建议选在非系统盘；若上一级目录不可写，会自动改用 `%APPDATA%\xueCraft-data`；若安装目录本身就叫 `xueCraft`（会与数据目录重合），数据同样改用旁边的 `xueCraft-data`。
 
 ### 便携版
 
-下载 `xueCraft-1.6.1-portable.exe`，无需安装即可运行。数据保存在该 exe 所在文件夹的 `data` 子目录中，适合放在 U 盘或移动硬盘随身携带。
+下载 `xueCraft-1.6.2-portable.exe`，无需安装即可运行。数据保存在该 exe 所在文件夹的 `data` 子目录中，适合放在 U 盘或移动硬盘随身携带。
 
-首次启动时需要阅读并同意内置法律与隐私条款。v1.6.0 及更早版本已停止更新，请直接运行 v1.6.1 安装版覆盖安装，无需先卸载旧版。
+首次启动时需要阅读并同意内置法律与隐私条款。v1.6.0 及更早版本已停止更新，请直接运行 v1.6.2 安装版覆盖安装，无需先卸载旧版。
 
 ### 在线更新
 
 在「设置 → 启动器更新」可手动检测更新，默认启动时也会自动检测。发现新版本会先询问，确认后才下载。
 
 - 更新包只包含启动器程序文件（`app.asar`，约 2-3 MB），不下载游戏版本、资源、存档或完整安装包。
+- 更新过程只替换 `resources\app.asar`，不会修改、删除或覆盖 `minecraft` 与 `login` 文件夹；程序重启后会自动重新扫描并加载这两个文件夹中的原有数据。
 - 更新源优先 GitHub；超过 5 秒无响应自动切换到官网 `https://www.xclcore.com/updates/`。
 - 下载完成后立即重启即可完成替换；账号、存档与设置不会丢失。
 - 在线更新失败时，可从官网下载增量更新包，在「设置 → 启动器更新 → 导入更新包」选择该 zip，启动器会自动校验并重启替换，无需手动解压或覆盖文件（该功能在 v1.6.1 及以后版本可用）。
@@ -103,19 +105,23 @@ build/          安装包图标等构建资源
 
 ```text
 D:\Games\
-├─ xueCraft launcher\           安装目录
+├─ xueCraft launcher\           安装目录（只有程序主体）
 │  ├─ xue Craft launcher.exe    程序本体
+│  ├─ resources\app.asar        启动器程序文件（更新只替换这一项）
 │  └─ locales / *.dll ...       程序运行库
-└─ xueCraft\                    全部用户数据与缓存
+└─ xueCraft\                    数据根目录（更新不触碰）
    ├─ .xuecraft-data            数据目录归属标记
-   ├─ accounts.json             账号（safeStorage 加密）
    ├─ config.json               启动器配置
-   ├─ versions/                 游戏版本与版本隔离的存档
-   ├─ libraries/ assets/        游戏依赖与资源
-   ├─ runtime/                  自动下载的 Java
-   ├─ logs/                     日志
-   ├─ .cache/                   Electron / Chromium 缓存、崩溃转储
-   └─ .temp/                    临时文件
+   ├─ minecraft\                Minecraft 数据文件夹
+   │  ├─ versions\              游戏版本与版本隔离的存档
+   │  ├─ libraries\ assets\     游戏依赖与资源
+   │  ├─ runtime\               自动下载的 Java
+   │  ├─ game\                  关闭版本隔离时的共享游戏目录
+   │  └─ logs\                  游戏与启动器日志
+   ├─ login\                    用户登录数据文件夹
+   │  └─ accounts.json          账号（safeStorage 加密）
+   ├─ .cache\                   Electron / Chromium 缓存、崩溃转储
+   └─ .temp\                    临时文件
 ```
 
 这样安装目录被更新或卸载器清空时，数据也不会跟着消失。账号配置中包含敏感登录信息，请勿公开分享。升级前建议备份重要存档。

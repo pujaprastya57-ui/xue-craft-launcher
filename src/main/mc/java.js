@@ -68,7 +68,7 @@ function commonJavaDirs() {
     'C:\\Program Files\\BellSoft',
     path.join(env.LOCALAPPDATA || '', 'Programs', 'Eclipse Adoptium'),
     path.join(env.LOCALAPPDATA || '', 'Programs', 'Microsoft'),
-    path.join(paths.root(), 'runtime'),
+    paths.dirs.runtime(),
   ];
   for (const root of roots) scanJavaHomes(root, 2, dirs);
   return dirs;
