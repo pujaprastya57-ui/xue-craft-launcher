@@ -120,8 +120,6 @@ D:\Games\
 
 这样安装目录被更新或卸载器清空时，数据也不会跟着消失。账号配置中包含敏感登录信息，请勿公开分享。升级前建议备份重要存档。
 
-旧版本使用过的数据位置（`%APPDATA%\xueCraft-data`、`%APPDATA%\xueCraft`、`%APPDATA%\TraeCraft` 以及安装目录内的 `data`、`xueCraft`）会在启动时自动迁移到上述目录，迁移成功后旧目录即被清空删除。
-
 ## 支持本项目
 
 如果 xue Craft launcher 对你有帮助，欢迎到 [爱发电主页](https://ifdian.net/a/nxueingnb) 请我喝杯咖啡 ☕。你的支持是持续维护、修复问题和加入新功能的动力。
