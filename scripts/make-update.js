@@ -160,7 +160,7 @@ async function main() {
     '4. 重新打开后，设置页应显示 v' + VERSION + '。',
     '',
     '如果安装目录是 C:\\Program Files 等受保护位置，请以管理员身份运行启动器。',
-    '账号、存档与游戏文件都在安装目录的 data 文件夹中，请勿删除。',
+    '账号、游戏、存档与设置都保存在安装目录旁边的独立数据文件夹中，更新或重装都不会丢失。',
     '',
   ].join('\r\n');
   const zip = makeZip([
@@ -170,7 +170,7 @@ async function main() {
   const sha256 = crypto.createHash('sha256').update(zip).digest('hex');
   const notes =
     arg('notes') ||
-    `xue Craft launcher ${VERSION}：修复更新包被占用导致的 EBUSY 错误，并保留设置页「导入更新包」手动兜底。`;
+    `xue Craft launcher ${VERSION}：修复每次更新后已下载游戏与登录状态丢失的问题——数据目录移到安装目录之外，更新程序不再清理用户数据，并自动迁移旧数据。`;
 
   const manifest = {
     version: VERSION,

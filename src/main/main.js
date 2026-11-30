@@ -10,8 +10,8 @@ const { registerIpc } = require('./ipc');
 const SMOKE_TEST = process.argv.includes('--smoke-test');
 let mainWindow = null;
 
-// 启动器数据根目录：始终位于「安装目录」内，不写入 C 盘 %APPDATA%。
-// - 安装版：用户安装时选择的目录（即 exe 所在目录）
+// 启动器安装目录（exe 所在目录）。
+// - 安装版：用户安装时选择的目录
 // - 便携版：exe 所在目录（electron-builder 会注入 PORTABLE_EXECUTABLE_DIR）
 // - 开发模式：项目根目录，避免污染 node_modules 内的 electron
 function resolveInstallDir() {
@@ -20,22 +20,89 @@ function resolveInstallDir() {
   return path.dirname(process.execPath);
 }
 const INSTALL_DIR = resolveInstallDir();
-let LAUNCHER_ROOT = path.join(INSTALL_DIR, 'data');
 
-// 旧版本的数据位置，仅用于读取并迁移，不再作为写入目标
-const LEGACY_ROOTS = [
-  // 1.5.4 早期构建曾把数据放在安装目录的 xueCraft 子目录，必须优先迁移，避免老用户丢档
-  path.join(INSTALL_DIR, 'xueCraft'),
-  path.join(app.getPath('appData'), 'xueCraft'),
-  path.join(app.getPath('appData'), 'TraeCraft'),
-].filter((dir) => path.resolve(dir) !== path.resolve(LAUNCHER_ROOT));
+/** 目录是否可写（创建+写+删探针文件） */
+function dirWritable(dir) {
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const probe = path.join(dir, '.write-test');
+    fs.writeFileSync(probe, String(Date.now()));
+    fs.unlinkSync(probe);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// 数据根目录（游戏、账号、配置、缓存）。
+//
+// ⚠️ 必须位于「安装目录之外」：electron-builder 的 NSIS 卸载器在更新时会把整个
+// $INSTDIR（含运行时生成的 data 文件夹）搬进临时目录后丢弃，导致每次更新都丢档。
+// 因此安装版默认使用安装目录的「兄弟目录」——与安装目录同盘、稳定，卸载器不会触碰。
+// 便携版没有卸载器，数据继续跟 exe 放一起，方便整体移动/拷贝。
+const DATA_DIR_NAME = 'xueCraft';
+function defaultDataRoot(installDir) {
+  if (!app.isPackaged || process.env.PORTABLE_EXECUTABLE_DIR) {
+    return path.join(installDir, 'data');
+  }
+  return path.join(path.dirname(installDir), DATA_DIR_NAME);
+}
+/** child 是否位于 parent 目录之内（含相等） */
+function isInside(child, parent) {
+  const c = path.resolve(child) + path.sep;
+  const p = path.resolve(parent) + path.sep;
+  return c === p || c.startsWith(p);
+}
+let LAUNCHER_ROOT = defaultDataRoot(INSTALL_DIR);
+// 兜底：兄弟目录不可写（如装在 Program Files）或意外落在安装目录内时，改用用户目录
+if (
+  app.isPackaged &&
+  !process.env.PORTABLE_EXECUTABLE_DIR &&
+  (isInside(LAUNCHER_ROOT, INSTALL_DIR) || !dirWritable(LAUNCHER_ROOT))
+) {
+  LAUNCHER_ROOT = path.join(app.getPath('appData'), 'xueCraft-data');
+}
+
+// 已知的旧数据位置（仅用于读取并迁移，不再写入）。按新旧程度排序，优先迁移最新的。
+const EXPLICIT_LEGACY_ROOTS = [
+  path.join(INSTALL_DIR, 'data'), // 1.5.3 ~ 1.5.6：放在安装目录内（正是每次更新被清空的位置）
+  path.join(INSTALL_DIR, 'xueCraft'), // 1.5.4 早期构建
+  path.join(app.getPath('appData'), 'xueCraft'), // 1.5.2
+  path.join(app.getPath('appData'), 'TraeCraft'), // 更早版本
+];
+
+/** 收集所有可能存在旧数据的目录：已知位置 + 安装目录兄弟目录里的 xueCraft* 数据目录 */
+function discoverLegacyRoots() {
+  const roots = [];
+  const seen = new Set();
+  const add = (dir) => {
+    const r = path.resolve(dir);
+    if (seen.has(r)) return;
+    if (r === path.resolve(LAUNCHER_ROOT)) return;
+    if (r === path.resolve(INSTALL_DIR)) return;
+    seen.add(r);
+    roots.push(dir);
+  };
+  EXPLICIT_LEGACY_ROOTS.forEach(add);
+  try {
+    const parent = path.dirname(INSTALL_DIR);
+    for (const name of fs.readdirSync(parent)) {
+      if (!/^xuecraft/i.test(name)) continue;
+      const full = path.join(parent, name);
+      if (fs.statSync(full).isDirectory()) add(full);
+    }
+  } catch {
+    /* 读不到父目录就忽略 */
+  }
+  return roots;
+}
 
 /** 判断目录里是否真的存在用户数据（区别于只有 config/缓存的空壳目录） */
 function hasUserData(dir) {
   try {
     if (!fs.existsSync(dir)) return false;
     if (fs.existsSync(path.join(dir, 'accounts.json'))) return true;
-    for (const name of ['versions', 'libraries', 'assets', 'runtime']) {
+    for (const name of ['versions', 'libraries', 'assets', 'runtime', 'game']) {
       const sub = path.join(dir, name);
       if (fs.existsSync(sub) && fs.readdirSync(sub).length > 0) return true;
     }
@@ -73,42 +140,64 @@ function moveDirContents(src, dest) {
   }
 }
 
-// 首次启动时把旧版本留在 %APPDATA% 的数据迁移到安装目录。
-// 迁移失败时回退到旧目录继续运行并提示用户，绝不因创建空目录而让老用户数据“丢失”。
+// 首次（及每次）启动时，把散落在旧位置的数据合并到新的数据根目录。
+// - 新目录已有数据时也会继续合并残留旧目录（已存在的文件不覆盖），保证不丢档。
+// - 全部迁移失败且新目录为空时，回退到旧目录继续运行并提示用户。
 let migrationOk = true;
 let migrationNote = '';
 function migrateLegacyDataDir() {
-  if (hasUserData(LAUNCHER_ROOT)) return true;
-  const oldRoot = LEGACY_ROOTS.find((dir) => hasUserData(dir));
-  if (!oldRoot) return true;
-  let lastErr = null;
-  for (let i = 0; i < 4; i++) {
-    try {
-      moveDirContents(oldRoot, LAUNCHER_ROOT);
-      migrationNote = `已将旧数据从 ${oldRoot} 迁移到 ${LAUNCHER_ROOT}`;
-      return true;
-    } catch (err) {
-      lastErr = err;
+  const legacy = discoverLegacyRoots();
+  let hasData = hasUserData(LAUNCHER_ROOT);
+  let failedRoot = null;
+  let failedErr = null;
+  for (const oldRoot of legacy) {
+    if (!hasUserData(oldRoot)) continue;
+    if (path.resolve(oldRoot) === path.resolve(LAUNCHER_ROOT)) continue;
+    let ok = false;
+    let lastErr = null;
+    for (let i = 0; i < 4; i++) {
+      try {
+        moveDirContents(oldRoot, LAUNCHER_ROOT);
+        ok = true;
+        break;
+      } catch (err) {
+        lastErr = err;
+      }
+      try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400 * (i + 1)); } catch (_) {}
     }
-    try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400 * (i + 1)); } catch (_) {}
+    if (ok) {
+      hasData = true;
+      migrationNote = migrationNote
+        ? `${migrationNote}；已将旧数据从 ${oldRoot} 合并到 ${LAUNCHER_ROOT}`
+        : `已将旧数据从 ${oldRoot} 迁移到 ${LAUNCHER_ROOT}`;
+    } else {
+      failedRoot = oldRoot;
+      failedErr = lastErr;
+    }
   }
-  console.error('[xueCraft] 数据目录迁移失败，回退到旧目录:', lastErr && lastErr.message);
-  LAUNCHER_ROOT = oldRoot;
-  migrationNote = `迁移失败，本次继续使用 ${oldRoot}`;
-  return false;
+  // 新目录没有任何数据、且某个旧目录迁移失败（多半是旧版仍在占用）→ 回退到旧目录，不丢档
+  if (!hasData && failedRoot) {
+    console.error('[xueCraft] 数据目录迁移失败，回退到旧目录:', failedErr && failedErr.message);
+    LAUNCHER_ROOT = failedRoot;
+    migrationNote = `迁移失败，本次继续使用 ${failedRoot}`;
+    return false;
+  }
+  return true;
 }
 migrationOk = migrateLegacyDataDir();
 
-// 迁移完成后清理 C 盘遗留的空壳目录（仅在确认没有任何账号或游戏文件时才删除）
+// 迁移完成后清理已知旧位置的空壳目录（仅在确认没有任何账号或游戏文件时才删除）。
+// 注意：只清理 EXPLICIT_LEGACY_ROOTS，不会删除扫描到的兄弟目录，避免误删无关文件夹。
 if (migrationOk) {
-  for (const dir of LEGACY_ROOTS) {
+  for (const dir of EXPLICIT_LEGACY_ROOTS) {
+    if (path.resolve(dir) === path.resolve(LAUNCHER_ROOT)) continue;
     try {
       if (fs.existsSync(dir) && !hasUserData(dir)) fs.rmSync(dir, { recursive: true, force: true });
     } catch (_) {}
   }
 }
 
-// 所有 Electron / Chromium 缓存同样落在安装目录内
+// 所有 Electron / Chromium 缓存同样落在数据根目录内（随数据一起保留，更新不丢）
 const CACHE_DIR = path.join(LAUNCHER_ROOT, '.cache');
 const TEMP_DIR = path.join(LAUNCHER_ROOT, '.temp');
 for (const dir of [LAUNCHER_ROOT, CACHE_DIR, TEMP_DIR]) {
@@ -120,17 +209,9 @@ app.setPath('crashDumps', path.join(CACHE_DIR, 'crashDumps'));
 app.setPath('logs', path.join(LAUNCHER_ROOT, 'logs'));
 app.setPath('temp', TEMP_DIR);
 
-/** 检测安装目录是否可写（例如被装到 Program Files 时普通权限无法写入） */
+/** 检测数据目录是否可写（例如被装到 Program Files 时普通权限无法写入） */
 function installDirWritable() {
-  try {
-    fs.mkdirSync(LAUNCHER_ROOT, { recursive: true });
-    const probe = path.join(LAUNCHER_ROOT, '.write-test');
-    fs.writeFileSync(probe, String(Date.now()));
-    fs.unlinkSync(probe);
-    return true;
-  } catch {
-    return false;
-  }
+  return dirWritable(LAUNCHER_ROOT);
 }
 const writable = installDirWritable();
 
@@ -155,6 +236,27 @@ function setupVault() {
     }
   } catch {
     // 系统不支持加密时退回 base64（仍可正常使用）
+  }
+}
+
+/**
+ * 清理旧版本遗留的失效配置：gameDir 指向已不存在的旧路径（如 C:\...\TraeCraft\game）
+ * 时，重置为数据根目录下的 game，避免关闭版本隔离后游戏装到错误位置。
+ * 用户自定义的、仍然存在的 gameDir 不会被改动。
+ */
+function sanitizeConfig() {
+  try {
+    const cfg = paths.loadConfig();
+    if (cfg.gameDir) {
+      const g = path.resolve(cfg.gameDir);
+      const root = path.resolve(paths.root());
+      const underRoot = g === root || g.startsWith(root + path.sep);
+      if (!underRoot && !fs.existsSync(g)) {
+        paths.saveConfig({ gameDir: path.join(paths.root(), 'game') });
+      }
+    }
+  } catch {
+    // 忽略配置清理失败
   }
 }
 
@@ -246,7 +348,7 @@ app.whenReady().then(() => {
     dialog.showMessageBoxSync({
       type: 'error',
       title: '安装目录不可写',
-      message: '无法在安装目录内写入数据。',
+      message: '无法在数据目录内写入数据。',
       detail: `所有账号、存档与缓存都保存在 ${LAUNCHER_ROOT}，但当前没有写入权限。\n\n请改用以下任一方式：\n1. 以管理员身份运行本启动器；\n2. 重新安装到你有写入权限的目录（如 D:\\Games\\xueCraft）。`,
       buttons: ['退出'],
       noLink: true,
@@ -256,6 +358,7 @@ app.whenReady().then(() => {
   }
   paths.init(launcherRoot());
   paths.dirs.root();
+  sanitizeConfig();
   setupVault();
   registerIpc(() => mainWindow);
   createWindow();
@@ -263,7 +366,7 @@ app.whenReady().then(() => {
     dialog.showMessageBox(mainWindow, {
       type: 'warning',
       title: '数据目录迁移',
-      message: '旧版数据未能迁移到安装目录。',
+      message: '旧版数据未能迁移到新数据目录。',
       detail: `通常是旧版启动器仍在运行并占用了文件。${migrationNote}，账号、存档与配置不会丢失。请关闭所有正在运行的 xue Craft 启动器后重新打开，即可完成迁移。`,
       buttons: ['我知道了'],
       noLink: true,
