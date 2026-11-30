@@ -169,8 +169,7 @@ async function main() {
   ]);
   const sha256 = crypto.createHash('sha256').update(zip).digest('hex');
   const notes =
-    arg('notes') ||
-    `xue Craft launcher ${VERSION}：修复在线更新偶发“未找到 app.asar”的问题（解压后被杀软/索引器占用时自动重试定位），并避免旧更新任务被误删；同时保留 1.5.7 的数据目录外置修复。`;
+    arg('notes') || `xue Craft launcher ${VERSION}：增量更新包，仅包含启动器程序文件（app.asar）。`;
 
   const manifest = {
     version: VERSION,

@@ -16,6 +16,14 @@ const modrinthApi = require('./modrinth/api');
 const modrinthInstaller = require('./modrinth/installer');
 const updater = require('./updater');
 
+/** 版本目录名校验：禁止路径分隔符与 ..，防止渲染进程传入穿越路径 */
+const VERSION_ID_RE = /^(?!.*\.\.)[^\\/:*?"<>|]{1,64}$/;
+function assertVersionId(id) {
+  const value = String(id || '');
+  if (!VERSION_ID_RE.test(value)) throw new Error(`非法的版本名称：${value}`);
+  return value;
+}
+
 /** 打开微软官方登录窗口，拦截 oauth20_desktop.srf 的跳转以获取授权码 */
 function openMicrosoftLogin(parent) {
   return new Promise((resolve, reject) => {
@@ -212,7 +220,6 @@ function registerIpc(getWindow) {
     return { userCode: code.userCode, verificationUri: code.verificationUri, expiresIn: code.expiresIn };
   };
   ipcMain.handle('auth:loginDevice', startDeviceLogin);
-  ipcMain.handle('auth:login', startDeviceLogin);
   ipcMain.handle('auth:accounts', () => microsoft.listAccounts());
   ipcMain.handle('auth:setActive', async (_e, uuid) => microsoft.setActive(uuid));
   ipcMain.handle('auth:logout', async (_e, uuid) => microsoft.removeAccount(uuid));
@@ -220,21 +227,25 @@ function registerIpc(getWindow) {
   // ---------- 版本 ----------
   ipcMain.handle('mc:manifest', async (_e, type) => meta.listVersions({ type: type || 'all' }));
   ipcMain.handle('versions:local', () => versions.listLocalVersions());
-  ipcMain.handle('versions:detail', (_e, id) => versions.versionDetail(id));
+  ipcMain.handle('versions:detail', (_e, id) => versions.versionDetail(assertVersionId(id)));
   ipcMain.handle('versions:delete', async (_e, id) => {
-    const result = await versions.deleteVersion(id);
+    const result = await versions.deleteVersion(assertVersionId(id));
     const cfg = paths.loadConfig();
     if (cfg.selectedVersion === id) paths.saveConfig({ selectedVersion: '' });
     return result;
   });
-  ipcMain.handle('versions:saves', (_e, id) => versions.listSaves(id));
-  ipcMain.handle('versions:openDir', (_e, id) => shell.openPath(paths.dirs.version(id)));
+  ipcMain.handle('versions:saves', (_e, id) => versions.listSaves(assertVersionId(id)));
+  ipcMain.handle('versions:openDir', (_e, id) => shell.openPath(paths.dirs.version(assertVersionId(id))));
 
   ipcMain.handle('mc:install', async (_e, versionId) =>
-    exclusive(`下载 ${versionId}`, () => installer.installVersion(versionId, { report: reporter('install', versionId) }))
+    exclusive(`下载 ${versionId}`, () =>
+      installer.installVersion(assertVersionId(versionId), { report: reporter('install', versionId) })
+    )
   );
   ipcMain.handle('mc:repair', async (_e, versionId) =>
-    exclusive(`修复 ${versionId}`, () => installer.repairVersion(versionId, { report: reporter('repair', versionId) }))
+    exclusive(`修复 ${versionId}`, () =>
+      installer.repairVersion(assertVersionId(versionId), { report: reporter('repair', versionId) })
+    )
   );
 
   // ---------- 加载器 ----------
@@ -273,11 +284,15 @@ function registerIpc(getWindow) {
     });
     return result.canceled ? '' : result.filePaths[0];
   });
-  ipcMain.handle('modrinth:installPackFile', async (_e, filePath) =>
-    exclusive('导入整合包', () =>
-      modrinthInstaller.installModpackFromFile(filePath, { report: reporter('modrinth', '整合包') })
-    )
-  );
+  ipcMain.handle('modrinth:installPackFile', async (_e, filePath) => {
+    const pack = String(filePath || '');
+    if (!/\.mrpack$/i.test(pack) || !fs.existsSync(pack)) {
+      throw new Error('请选择有效的 .mrpack 整合包文件');
+    }
+    return exclusive('导入整合包', () =>
+      modrinthInstaller.installModpackFromFile(pack, { report: reporter('modrinth', '整合包') })
+    );
+  });
 
   // ---------- 启动器自更新 ----------
   const updateStatus = (payload) =>
@@ -331,6 +346,7 @@ function registerIpc(getWindow) {
 
   // ---------- 启动 ----------
   ipcMain.handle('game:launch', async (_e, versionId) => {
+    assertVersionId(versionId);
     if (activeTask) throw new Error(`正在${activeTask}，请等待完成后再启动游戏`);
     const local = await versions.listLocalVersions();
     const target = local.find((v) => v.id === versionId);
@@ -355,7 +371,9 @@ function registerIpc(getWindow) {
     );
     return { pid: child.pid, logFile: child.logFile };
   });
-  ipcMain.handle('game:openFolder', (_e, versionId) => shell.openPath(paths.gameDir(versionId)));
+  ipcMain.handle('game:openFolder', (_e, versionId) =>
+    shell.openPath(paths.gameDir(assertVersionId(versionId)))
+  );
   ipcMain.handle('logs:openDir', () => shell.openPath(paths.dirs.logs()));
   ipcMain.handle('logs:latest', async (_e, versionId) => {
     const dir = paths.dirs.logs();

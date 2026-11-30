@@ -3,7 +3,7 @@
 const path = require('node:path');
 const fsp = require('node:fs').promises;
 const paths = require('../core/paths');
-const { sleep } = require('../core/http');
+const { sleep, USER_AGENT } = require('../core/http');
 
 // 官方 Minecraft 启动器客户端 ID（MSA 应用）
 const CLIENT_ID = '00000000402b5328';
@@ -53,7 +53,7 @@ async function postForm(url, params) {
     method: 'POST',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
-      'User-Agent': 'xueCraftLauncher/1.0.0',
+      'User-Agent': USER_AGENT,
     },
     body: new URLSearchParams(params).toString(),
   });
@@ -67,7 +67,7 @@ async function postJson(url, data, headers = {}) {
     headers: {
       'Content-Type': 'application/json',
       Accept: 'application/json',
-      'User-Agent': 'xueCraftLauncher/1.0.0',
+      'User-Agent': USER_AGENT,
       ...headers,
     },
     body: JSON.stringify(data),
@@ -187,7 +187,7 @@ async function authenticateWithXbox(msAccessToken) {
   });
 
   const profileRes = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-    headers: { Authorization: `Bearer ${mc.access_token}`, 'User-Agent': 'xueCraftLauncher/1.0.0' },
+    headers: { Authorization: `Bearer ${mc.access_token}`, 'User-Agent': USER_AGENT },
   });
   if (profileRes.status === 404) {
     throw new Error('该账号未拥有 Minecraft: Java Edition，请先购买正版。');

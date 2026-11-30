@@ -41,16 +41,33 @@ function dirWritable(dir) {
 // 因此安装版默认使用安装目录的「兄弟目录」——与安装目录同盘、稳定，卸载器不会触碰。
 // 便携版没有卸载器，数据继续跟 exe 放一起，方便整体移动/拷贝。
 const DATA_DIR_NAME = 'xueCraft';
+/** 数据目录归属标记：写入数据根目录，用于区分本启动器的数据与用户自己的同名文件夹 */
+const DATA_MARKER = '.xuecraft-data';
+/** Windows 下路径比较需忽略大小写 */
+function samePath(a, b) {
+  const x = path.resolve(a);
+  const y = path.resolve(b);
+  return process.platform === 'win32' ? x.toLowerCase() === y.toLowerCase() : x === y;
+}
+/**
+ * 安装版的数据根目录：默认使用安装目录的「兄弟目录」xueCraft。
+ * 若安装目录本身就叫 xueCraft（旧文档推荐过 D:\Games\xueCraft），兄弟目录会与安装目录
+ * 重合，此时改用 xueCraft-data，避免数据被写回安装目录、进而被卸载/更新清空。
+ */
 function defaultDataRoot(installDir) {
   if (!app.isPackaged || process.env.PORTABLE_EXECUTABLE_DIR) {
     return path.join(installDir, 'data');
   }
-  return path.join(path.dirname(installDir), DATA_DIR_NAME);
+  const parent = path.dirname(installDir);
+  const primary = path.join(parent, DATA_DIR_NAME);
+  if (samePath(primary, installDir)) return path.join(parent, `${DATA_DIR_NAME}-data`);
+  return primary;
 }
 /** child 是否位于 parent 目录之内（含相等） */
 function isInside(child, parent) {
-  const c = path.resolve(child) + path.sep;
-  const p = path.resolve(parent) + path.sep;
+  const normalize = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
+  const c = normalize(child) + path.sep;
+  const p = normalize(parent) + path.sep;
   return c === p || c.startsWith(p);
 }
 let LAUNCHER_ROOT = defaultDataRoot(INSTALL_DIR);
@@ -65,6 +82,7 @@ if (
 
 // 已知的旧数据位置（仅用于读取并迁移，不再写入）。按新旧程度排序，优先迁移最新的。
 const EXPLICIT_LEGACY_ROOTS = [
+  path.join(app.getPath('appData'), 'xueCraft-data'), // 1.5.7 / 1.5.8：安装目录不可写时的回退位置
   path.join(INSTALL_DIR, 'data'), // 1.5.3 ~ 1.5.6：放在安装目录内（正是每次更新被清空的位置）
   path.join(INSTALL_DIR, 'xueCraft'), // 1.5.4 早期构建
   path.join(app.getPath('appData'), 'xueCraft'), // 1.5.2
@@ -78,8 +96,8 @@ function discoverLegacyRoots() {
   const add = (dir) => {
     const r = path.resolve(dir);
     if (seen.has(r)) return;
-    if (r === path.resolve(LAUNCHER_ROOT)) return;
-    if (r === path.resolve(INSTALL_DIR)) return;
+    if (samePath(dir, LAUNCHER_ROOT)) return;
+    if (samePath(dir, INSTALL_DIR)) return;
     seen.add(r);
     roots.push(dir);
   };
@@ -89,12 +107,33 @@ function discoverLegacyRoots() {
     for (const name of fs.readdirSync(parent)) {
       if (!/^xuecraft/i.test(name)) continue;
       const full = path.join(parent, name);
-      if (fs.statSync(full).isDirectory()) add(full);
+      let stat;
+      try {
+        stat = fs.statSync(full);
+      } catch {
+        continue;
+      }
+      if (!stat.isDirectory()) continue;
+      // 只认本启动器创建的数据目录，避免把用户自己的同名文件夹当成旧数据搬走
+      if (!isLauncherDataDir(full)) continue;
+      add(full);
     }
   } catch {
     /* 读不到父目录就忽略 */
   }
   return roots;
+}
+
+/** 目录是否为启动器数据目录：有归属标记，或包含启动器自己的配置文件 */
+function isLauncherDataDir(dir) {
+  try {
+    if (fs.existsSync(path.join(dir, DATA_MARKER))) return true;
+    if (fs.existsSync(path.join(dir, 'accounts.json'))) return true;
+    if (fs.existsSync(path.join(dir, 'config.json'))) return true;
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 /** 判断目录里是否真的存在用户数据（区别于只有 config/缓存的空壳目录） */
@@ -152,7 +191,7 @@ function migrateLegacyDataDir() {
   let failedErr = null;
   for (const oldRoot of legacy) {
     if (!hasUserData(oldRoot)) continue;
-    if (path.resolve(oldRoot) === path.resolve(LAUNCHER_ROOT)) continue;
+    if (samePath(oldRoot, LAUNCHER_ROOT)) continue;
     let ok = false;
     let lastErr = null;
     for (let i = 0; i < 4; i++) {
@@ -190,7 +229,7 @@ migrationOk = migrateLegacyDataDir();
 // 注意：只清理 EXPLICIT_LEGACY_ROOTS，不会删除扫描到的兄弟目录，避免误删无关文件夹。
 if (migrationOk) {
   for (const dir of EXPLICIT_LEGACY_ROOTS) {
-    if (path.resolve(dir) === path.resolve(LAUNCHER_ROOT)) continue;
+    if (samePath(dir, LAUNCHER_ROOT)) continue;
     try {
       if (fs.existsSync(dir) && !hasUserData(dir)) fs.rmSync(dir, { recursive: true, force: true });
     } catch (_) {}
@@ -203,6 +242,8 @@ const TEMP_DIR = path.join(LAUNCHER_ROOT, '.temp');
 for (const dir of [LAUNCHER_ROOT, CACHE_DIR, TEMP_DIR]) {
   try { fs.mkdirSync(dir, { recursive: true }); } catch (_) {}
 }
+// 写入归属标记，后续迁移只认带标记或含启动器配置的目录，避免误动用户同名文件夹
+try { fs.writeFileSync(path.join(LAUNCHER_ROOT, DATA_MARKER), 'xueCraft launcher data\n', 'utf8'); } catch (_) {}
 app.setPath('userData', CACHE_DIR);
 app.setPath('cache', CACHE_DIR);
 app.setPath('crashDumps', path.join(CACHE_DIR, 'crashDumps'));
@@ -217,7 +258,9 @@ const writable = installDirWritable();
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock && !SMOKE_TEST) {
+  // 直接结束本进程：仅调用 quit() 时 ready 回调仍可能继续执行数据迁移与建窗
   app.quit();
+  process.exit(0);
 }
 
 app.setAppUserModelId('com.xuecraft.launcher');

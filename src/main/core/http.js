@@ -7,7 +7,16 @@ const crypto = require('node:crypto');
 const { Readable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 
-const USER_AGENT = 'xueCraftLauncher/1.0.0 (third-party Minecraft launcher)';
+// 版本号跟随 package.json：打包后 app.getVersion() 即 package.json 的 version；
+// 在纯 Node（自检脚本）环境中 require('electron') 不是模块，回退到默认值。
+const APP_VERSION = (() => {
+  try {
+    return require('electron').app.getVersion();
+  } catch {
+    return '1.0.0';
+  }
+})();
+const USER_AGENT = `xueCraftLauncher/${APP_VERSION} (third-party Minecraft launcher)`;
 const MIRROR_HOST = 'https://bmclapi2.bangbang93.com';
 
 /** 将官方 Mojang 地址映射到 BMCLAPI 镜像（用于官方源不可达时回退） */

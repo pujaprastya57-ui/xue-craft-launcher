@@ -9,7 +9,13 @@ const meta = require('./meta');
 const { ensureJava } = require('./java');
 
 const LAUNCHER_NAME = 'xue Craft launcher';
-const LAUNCHER_VERSION = '1.0.0';
+// 与 package.json 的 version 保持一致；非 Electron 环境（自检）回退到默认值
+let LAUNCHER_VERSION = '1.0.0';
+try {
+  LAUNCHER_VERSION = require('electron').app.getVersion();
+} catch {
+  /* 忽略：纯 Node 环境 */
+}
 
 /** 拆分带引号的参数字符串 */
 function splitArgs(text) {

@@ -22,7 +22,7 @@
 - 设置页支持导入官网下载的增量更新包（zip），自动校验并重启替换，无需手动覆盖文件
 - 修复更新时旧更新包被占用导致的 EBUSY 错误，并自动迁移旧 `xueCraft` 数据目录
 - 导入启动器安装包进行原地覆盖升级
-- 绿色化运行：账号、存档、游戏文件与全部缓存都只写入安装目录，不污染 C 盘
+- 绿色化运行：账号、存档、游戏文件与全部缓存都写在安装目录旁边的数据文件夹，不写注册表、不污染其他目录
 - 内置服务条款、隐私政策、个人信息清单和三方信息共享清单
 
 ## 下载与使用
@@ -31,7 +31,7 @@
 
 下载 `xueCraft-Setup-1.5.8.exe`，运行后按照安装向导操作。安装版支持桌面快捷方式、开始菜单快捷方式和自定义安装目录。
 
-**数据在安装目录内**：你选择的安装文件夹（例如 `D:\Games\xueCraft`）下的 `data` 子目录会存放全部数据，建议直接选在非 C 盘。
+**数据在安装目录旁边**：安装目录的上一级会创建 `xueCraft` 数据文件夹。例如安装到 `D:\Games\xueCraft launcher`，数据就存放在 `D:\Games\xueCraft`。建议选在非系统盘；若上一级目录不可写（或恰好与安装目录同名），会自动改用 `%APPDATA%\xueCraft-data`。
 
 ### 便携版
 
@@ -41,7 +41,7 @@
 
 ### 从旧版本升级（数据目录迁移）
 
-自 v1.5.3 起，所有用户数据与缓存统一放在安装目录下的 `data` 文件夹中，不再写入 `%APPDATA%`。
+自 v1.5.7 起，所有用户数据与缓存统一放在安装目录旁边的 `xueCraft` 数据文件夹中，不再写入 `%APPDATA%`（安装目录不可写时除外）。
 
 首次启动时会自动把旧版本遗留在 `%APPDATA%\xueCraft` 或 `%APPDATA%\TraeCraft` 的数据迁移过来，账号、存档与配置不会丢失。升级前请先关闭正在运行的旧版启动器，避免文件被占用导致迁移失败；若迁移失败，启动器会继续使用旧目录并弹窗提示，数据不受影响，关闭旧版启动器后重启即可完成迁移。
 
@@ -100,33 +100,35 @@ build/          安装包图标等构建资源
 
 ## 用户数据
 
-账号、配置、游戏版本、存档、Java 运行时以及全部缓存都保存在**安装目录**内：
+账号、配置、游戏版本、存档、Java 运行时以及全部缓存都不会写进安装目录，而是统一放在旁边独立的数据文件夹：
 
 ```text
-<安装目录>\data            安装版：你安装时选择的文件夹
-<exe 所在目录>\data        便携版：与 exe 同级
+<安装目录的上一级>\xueCraft    安装版：默认位置（上一级不可写时改用 %APPDATA%\xueCraft-data）
+<exe 所在目录>\data            便携版：与 exe 同级
 ```
 
-目录结构示例：
+目录结构示例（安装到 `D:\Games\xueCraft launcher`）：
 
 ```text
-D:\Games\xueCraft\
-├─ xue Craft launcher.exe   程序本体
-├─ locales / *.dll ...      程序运行库
-└─ data\                    全部用户数据与缓存
-   ├─ accounts.json         账号（safeStorage 加密）
-   ├─ config.json           启动器配置
-   ├─ versions/             游戏版本与版本隔离的存档
-   ├─ libraries/ assets/    游戏依赖与资源
-   ├─ runtime/              自动下载的 Java
-   ├─ logs/                 日志
-   ├─ .cache/               Electron / Chromium 缓存、崩溃转储
-   └─ .temp/                临时文件
+D:\Games\
+├─ xueCraft launcher\           安装目录
+│  ├─ xue Craft launcher.exe    程序本体
+│  └─ locales / *.dll ...       程序运行库
+└─ xueCraft\                    全部用户数据与缓存
+   ├─ .xuecraft-data            数据目录归属标记
+   ├─ accounts.json             账号（safeStorage 加密）
+   ├─ config.json               启动器配置
+   ├─ versions/                 游戏版本与版本隔离的存档
+   ├─ libraries/ assets/        游戏依赖与资源
+   ├─ runtime/                  自动下载的 Java
+   ├─ logs/                     日志
+   ├─ .cache/                   Electron / Chromium 缓存、崩溃转储
+   └─ .temp/                    临时文件
 ```
 
-覆盖安装启动器不会主动清除 `data` 目录。账号配置中包含敏感登录信息，请勿公开分享。升级前建议备份重要存档。
+这样安装目录被更新或卸载器清空时，数据也不会跟着消失。账号配置中包含敏感登录信息，请勿公开分享。升级前建议备份重要存档。
 
-旧版本使用的 `%APPDATA%\xueCraft` 或 `%APPDATA%\TraeCraft` 会在首次启动 v1.5.3 时自动迁移到上述目录，迁移成功后旧目录即被清空删除。
+旧版本使用过的数据位置（`%APPDATA%\xueCraft-data`、`%APPDATA%\xueCraft`、`%APPDATA%\TraeCraft` 以及安装目录内的 `data`、`xueCraft`）会在启动时自动迁移到上述目录，迁移成功后旧目录即被清空删除。
 
 ## 支持本项目
 

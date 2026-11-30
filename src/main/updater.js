@@ -352,6 +352,7 @@ async function fetchManifest(source) {
 async function checkForUpdates({ onStatus } = {}) {
   const current = currentVersion();
   let lastError = null;
+  let best = null;
 
   for (let i = 0; i < UPDATE_SOURCES.length; i++) {
     const source = UPDATE_SOURCES[i];
@@ -365,20 +366,10 @@ async function checkForUpdates({ onStatus } = {}) {
       }
       const manifest = await fetchManifest(source);
       if (source.id === 'github') githubReachable = true;
-      const updateAvailable = compareVersion(manifest.version, current) > 0;
-      if (updateAvailable) lastManifest = manifest;
-      else lastManifest = null;
-      return {
-        current,
-        latest: manifest.version,
-        updateAvailable,
-        notes: manifest.notes,
-        size: manifest.size,
-        source: manifest.source,
-        sourceName: manifest.sourceName,
-        portable: isPortable(),
-        packaged: app.isPackaged,
-      };
+      if (!best || compareVersion(manifest.version, best.version) > 0) best = manifest;
+      // GitHub 已给出更高版本时不必再等官网；GitHub 没更新时继续查官网，
+      // 避免 GitHub 发版滞后导致用户看不到官网已发布的新版本。
+      if (source.id === 'github' && compareVersion(best.version, current) > 0) break;
     } catch (err) {
       lastError = err;
       if (source.id === 'github') githubReachable = false;
@@ -392,7 +383,23 @@ async function checkForUpdates({ onStatus } = {}) {
     }
   }
 
-  throw new Error(`无法连接更新服务器（${lastError ? lastError.message : '网络不可用'}）`);
+  if (!best) {
+    throw new Error(`无法连接更新服务器（${lastError ? lastError.message : '网络不可用'}）`);
+  }
+
+  const updateAvailable = compareVersion(best.version, current) > 0;
+  lastManifest = updateAvailable ? best : null;
+  return {
+    current,
+    latest: best.version,
+    updateAvailable,
+    notes: best.notes,
+    size: best.size,
+    source: best.source,
+    sourceName: best.sourceName,
+    portable: isPortable(),
+    packaged: app.isPackaged,
+  };
 }
 
 /** 安装目录是否可写（每用户安装默认可写；Program Files 可能需要管理员） */
@@ -507,7 +514,10 @@ async function downloadUpdate({ onStatus, onProgress } = {}) {
           onProgress && onProgress({ ...p, sourceName: source.name, version: manifest.version }),
       });
 
-      if (manifest.sha256 && info.sha256 !== manifest.sha256) {
+      if (!/^[0-9a-f]{64}$/.test(manifest.sha256)) {
+        throw new Error('更新清单缺少 SHA-256 校验值，已拒绝安装');
+      }
+      if (info.sha256 !== manifest.sha256) {
         throw new Error('更新包 SHA-256 校验失败');
       }
       if (manifest.size && info.size !== manifest.size) {
@@ -685,8 +695,15 @@ async function installDownloadedUpdate() {
     throw new Error('没有已下载的更新包，请先检测并下载更新');
   }
   if (!state.asarPath || !state.resourcesPath) throw new Error('更新包状态损坏，请重新下载');
+  // pending.json 位于数据目录，可能被本地其他程序改写；只接受 pending 目录内的 asar，
+  // 资源目录与可执行文件路径一律使用当前进程的真实值。
+  const asarPath = path.resolve(state.asarPath);
+  const pendingBase = path.resolve(dir) + path.sep;
+  if (!asarPath.startsWith(pendingBase) || path.basename(asarPath).toLowerCase() !== 'app.asar') {
+    throw new Error('更新包路径异常，请重新下载');
+  }
   try {
-    await fsp.access(state.asarPath);
+    await fsp.access(asarPath);
   } catch {
     throw new Error('更新包文件已丢失，请重新下载');
   }
@@ -694,7 +711,12 @@ async function installDownloadedUpdate() {
     throw new Error('更新包版本低于当前版本');
   }
 
-  launchApplyHelper(dir, state);
+  launchApplyHelper(dir, {
+    ...state,
+    asarPath,
+    resourcesPath: process.resourcesPath,
+    exePath: process.execPath,
+  });
   setTimeout(() => app.exit(0), 900);
   return { applying: true, version: state.version };
 }

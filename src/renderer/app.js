@@ -44,6 +44,16 @@ const VIEW_META = {
 };
 
 /* ---------------- 工具函数 ---------------- */
+// CSP 禁止内联事件处理器（onerror），图片加载失败统一在这里移除，避免留下裂图
+document.addEventListener(
+  'error',
+  (event) => {
+    const target = event.target;
+    if (target && target.tagName === 'IMG') target.remove();
+  },
+  true
+);
+
 function esc(value) {
   return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
@@ -639,7 +649,7 @@ function renderModrinth() {
       const enTitle = zh && zh.zh !== hit.title ? `<span class="resource-en">${esc(hit.title)}</span>` : '';
       return `
       <div class="resource-card" data-project="${esc(hit.slug || hit.id)}">
-        <div class="resource-icon">${hit.icon ? `<img src="${esc(hit.icon)}" alt="" onerror="this.remove()" />` : '✦'}</div>
+        <div class="resource-icon">${hit.icon ? `<img src="${esc(hit.icon)}" alt="" loading="lazy" />` : '✦'}</div>
         <div class="resource-body">
           <strong>${esc(title)}</strong>${enTitle}
           <p>${esc(desc)}</p>
@@ -690,7 +700,7 @@ async function openProjectModal(projectId) {
     const html = `
       <div class="modal">
         <div class="modal-head">
-          <div class="resource-icon">${project.icon_url ? `<img src="${esc(project.icon_url)}" alt="" onerror="this.remove()" />` : '✦'}</div>
+          <div class="resource-icon">${project.icon_url ? `<img src="${esc(project.icon_url)}" alt="" loading="lazy" />` : '✦'}</div>
           <div style="flex:1">
             <h3>${esc(projectTitle)}</h3>${enTitle}
             <p>${esc(projectDesc)}</p>
