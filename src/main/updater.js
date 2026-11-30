@@ -12,6 +12,16 @@ const paths = require('./core/paths');
 const { USER_AGENT } = require('./core/http');
 const { extractZipFile } = require('./core/zip');
 
+// Electron 会把以 .asar 结尾的路径当作 asar 压缩包目录处理，
+// 导致解压到磁盘的 app.asar 无法被 stat/open（曾导致“未找到 app.asar”）。
+// 这里统一使用未被打补丁的 original-fs 访问更新包文件。
+let ofs;
+try {
+  ofs = require('original-fs');
+} catch {
+  ofs = fs;
+}
+
 const GITHUB_RELEASES =
   'https://github.com/pujaprastya57-ui/xue-craft-launcher/releases/latest/download';
 const SITE_ORIGIN = 'https://www.xclcore.com';
@@ -253,7 +263,7 @@ function findAsarDeep(dir, depth = 0) {
   if (depth > 3) return '';
   let names;
   try {
-    names = fs.readdirSync(dir, { withFileTypes: true });
+    names = ofs.readdirSync(dir, { withFileTypes: true });
   } catch {
     return '';
   }
@@ -261,7 +271,7 @@ function findAsarDeep(dir, depth = 0) {
     if (entry.isFile() && entry.name.toLowerCase() === 'app.asar') {
       const candidate = path.join(dir, entry.name);
       try {
-        if (fs.statSync(candidate).size > 0) return candidate;
+        if (ofs.statSync(candidate).size > 0) return candidate;
       } catch {
         /* 忽略 */
       }
@@ -294,7 +304,7 @@ async function locatePayloadAsar(payloadDir, timeoutMs = 8000) {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     try {
-      const stat = await fsp.stat(direct);
+      const stat = await ofs.promises.stat(direct);
       if (stat.isFile() && stat.size > 0) return direct;
     } catch {
       /* 文件尚未就绪，稍后重试 */
@@ -576,20 +586,20 @@ async function downloadUpdate({ onStatus, onProgress } = {}) {
 function readAsarVersion(asarPath) {
   let fd;
   try {
-    fd = fs.openSync(asarPath, 'r');
+    fd = ofs.openSync(asarPath, 'r');
     const sizeBuf = Buffer.alloc(8);
-    if (fs.readSync(fd, sizeBuf, 0, 8, 0) !== 8) return '';
+    if (ofs.readSync(fd, sizeBuf, 0, 8, 0) !== 8) return '';
     const headerSize = sizeBuf.readUInt32LE(4);
     if (!headerSize || headerSize > 16 * 1024 * 1024) return '';
     const headerBuf = Buffer.alloc(headerSize);
-    if (fs.readSync(fd, headerBuf, 0, headerSize, 8) !== headerSize) return '';
+    if (ofs.readSync(fd, headerBuf, 0, headerSize, 8) !== headerSize) return '';
     const raw = headerBuf.toString('utf8').replace(/^\0+/, '').replace(/\0+$/, '');
     const header = JSON.parse(raw.slice(raw.indexOf('{')));
     const entry = header.files && header.files['package.json'];
     if (!entry || !entry.size) return '';
     const offset = 8 + headerSize + parseInt(entry.offset, 10);
     const pkgBuf = Buffer.alloc(entry.size);
-    if (fs.readSync(fd, pkgBuf, 0, entry.size, offset) !== entry.size) return '';
+    if (ofs.readSync(fd, pkgBuf, 0, entry.size, offset) !== entry.size) return '';
     const version = String(JSON.parse(pkgBuf.toString('utf8')).version || '');
     return /^\d+\.\d+\.\d+$/.test(version) ? version : '';
   } catch {
@@ -597,7 +607,7 @@ function readAsarVersion(asarPath) {
   } finally {
     if (fd !== undefined) {
       try {
-        fs.closeSync(fd);
+        ofs.closeSync(fd);
       } catch {
         /* 忽略关闭失败 */
       }
@@ -627,7 +637,7 @@ async function prepareUpdatePackage(filePath) {
   if (!asarPath) {
     throw new Error(`更新包内容无效：未找到 app.asar（解压后目录：${listDirNames(payloadDir)}）`);
   }
-  const info = await fsp.stat(asarPath);
+  const info = await ofs.promises.stat(asarPath);
   if (info.size < 1024 * 1024) throw new Error('更新包内容异常：app.asar 文件过小');
 
   let version = readAsarVersion(asarPath);
@@ -703,7 +713,7 @@ async function installDownloadedUpdate() {
     throw new Error('更新包路径异常，请重新下载');
   }
   try {
-    await fsp.access(asarPath);
+    await ofs.promises.access(asarPath);
   } catch {
     throw new Error('更新包文件已丢失，请重新下载');
   }
