@@ -170,7 +170,7 @@ async function main() {
   const sha256 = crypto.createHash('sha256').update(zip).digest('hex');
   const notes =
     arg('notes') ||
-    `xue Craft launcher ${VERSION}：修复每次更新后已下载游戏与登录状态丢失的问题——数据目录移到安装目录之外，更新程序不再清理用户数据，并自动迁移旧数据。`;
+    `xue Craft launcher ${VERSION}：修复在线更新偶发“未找到 app.asar”的问题（解压后被杀软/索引器占用时自动重试定位），并避免旧更新任务被误删；同时保留 1.5.7 的数据目录外置修复。`;
 
   const manifest = {
     version: VERSION,

@@ -227,14 +227,83 @@ async function createPendingRun() {
   const run = path.join(base, `run-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`);
   await fsp.mkdir(run, { recursive: true });
   try {
+    // 只清理 30 分钟前的旧任务：避免并发/重试时误删刚解压好的 app.asar（曾导致“未找到 app.asar”）
+    const staleBefore = Date.now() - 30 * 60 * 1000;
     for (const name of await fsp.readdir(base)) {
       if (name === path.basename(run) || name === 'pending.json') continue;
-      await fsp.rm(path.join(base, name), { recursive: true, force: true }).catch(() => {});
+      const full = path.join(base, name);
+      try {
+        const stat = await fsp.stat(full);
+        if (stat.mtimeMs > staleBefore) continue;
+      } catch {
+        continue;
+      }
+      await fsp.rm(full, { recursive: true, force: true }).catch(() => {});
     }
   } catch {
     /* 旧目录清理失败忽略 */
   }
   return run;
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** 递归查找 payload 目录中的 app.asar（兼容被二次打包到子目录的更新包） */
+function findAsarDeep(dir, depth = 0) {
+  if (depth > 3) return '';
+  let names;
+  try {
+    names = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return '';
+  }
+  for (const entry of names) {
+    if (entry.isFile() && entry.name.toLowerCase() === 'app.asar') {
+      const candidate = path.join(dir, entry.name);
+      try {
+        if (fs.statSync(candidate).size > 0) return candidate;
+      } catch {
+        /* 忽略 */
+      }
+    }
+  }
+  for (const entry of names) {
+    if (entry.isDirectory()) {
+      const found = findAsarDeep(path.join(dir, entry.name), depth + 1);
+      if (found) return found;
+    }
+  }
+  return '';
+}
+
+function listDirNames(dir) {
+  try {
+    return fs.readdirSync(dir).join('、') || '空';
+  } catch {
+    return '无法读取';
+  }
+}
+
+/**
+ * 解压完成后定位 app.asar：被杀毒软件 / Windows 索引器短暂占用时会轮询重试，
+ * 避免刚写好的文件瞬间读取失败而误报“未找到 app.asar”。
+ * @returns {Promise<string>} 找到的绝对路径；超时返回空串
+ */
+async function locatePayloadAsar(payloadDir, timeoutMs = 8000) {
+  const direct = path.join(payloadDir, 'app.asar');
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      const stat = await fsp.stat(direct);
+      if (stat.isFile() && stat.size > 0) return direct;
+    } catch {
+      /* 文件尚未就绪，稍后重试 */
+    }
+    const deep = findAsarDeep(payloadDir);
+    if (deep) return deep;
+    if (Date.now() >= deadline) return '';
+    await sleep(400);
+  }
 }
 
 /** 规范化更新清单，允许 zip 使用相对路径 */
@@ -471,11 +540,9 @@ async function downloadUpdate({ onStatus, onProgress } = {}) {
   await fsp.mkdir(payloadDir, { recursive: true });
   await extractZipFile(packagePath, payloadDir);
 
-  const asarPath = path.join(payloadDir, 'app.asar');
-  try {
-    await fsp.access(asarPath);
-  } catch {
-    throw new Error('更新包内容无效：未找到 app.asar');
+  const asarPath = await locatePayloadAsar(payloadDir);
+  if (!asarPath) {
+    throw new Error(`更新包内容无效：未找到 app.asar（解压后目录：${listDirNames(payloadDir)}）`);
   }
   await fsp.rm(packagePath, { force: true }).catch(() => {});
 
@@ -546,11 +613,9 @@ async function prepareUpdatePackage(filePath) {
   await fsp.mkdir(payloadDir, { recursive: true });
   await extractZipFile(filePath, payloadDir);
 
-  const asarPath = path.join(payloadDir, 'app.asar');
-  try {
-    await fsp.access(asarPath);
-  } catch {
-    throw new Error('更新包内容无效：未找到 app.asar');
+  const asarPath = await locatePayloadAsar(payloadDir);
+  if (!asarPath) {
+    throw new Error(`更新包内容无效：未找到 app.asar（解压后目录：${listDirNames(payloadDir)}）`);
   }
   const info = await fsp.stat(asarPath);
   if (info.size < 1024 * 1024) throw new Error('更新包内容异常：app.asar 文件过小');
