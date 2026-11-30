@@ -906,6 +906,22 @@ async function importUpdaterFile() {
   }
 }
 
+async function importUpdatePackage() {
+  if (state.installing) {
+    toast('正在下载或安装，请等待当前任务完成', 'error');
+    return;
+  }
+  try {
+    const result = await api.updater.pickUpdatePackage();
+    if (!result || !result.ready) return;
+    setUpdateStatus(`已导入更新包 v${result.version}，重启后生效。`);
+    toast(`更新包 v${result.version} 已导入`, 'success', 4200);
+    showInstallUpdateDialog(result);
+  } catch (err) {
+    toast(`导入更新包失败：${friendlyError(err)}`, 'error', 8000);
+  }
+}
+
 async function applyUpdater(filePath) {
   try {
     toast('正在校验更新包版本…', 'info', 2500);
@@ -1260,6 +1276,7 @@ function bindEvents() {
   $('#btnRefreshVersions').addEventListener('click', refreshVersions);
   $('#btnImportPack').addEventListener('click', pickPackFile);
   $('#btnImportUpdater').addEventListener('click', importUpdaterFile);
+  $('#btnImportUpdatePackage').addEventListener('click', importUpdatePackage);
   $('#btnCheckUpdate').addEventListener('click', () => checkLauncherUpdate());
   $('#btnCheckUpdatePanel').addEventListener('click', () => checkLauncherUpdate());
 
@@ -1300,12 +1317,23 @@ function bindEvents() {
       toast('无法读取拖入文件的路径，请改用界面上的导入按钮', 'error', 6000);
       return;
     }
+    if (/\.zip$/i.test(file.name) && /xue\s*-?\s*craft/i.test(file.name)) {
+      try {
+        const result = await api.updater.preparePackage(filePath);
+        setUpdateStatus(`已导入更新包 v${result.version}，重启后生效。`);
+        toast(`更新包 v${result.version} 已导入`, 'success', 4200);
+        showInstallUpdateDialog(result);
+      } catch (err) {
+        toast(`导入更新包失败：${friendlyError(err)}`, 'error', 8000);
+      }
+      return;
+    }
     if (/\.exe$/i.test(file.name) && /xue\s*-?\s*craft|traecraft/i.test(file.name)) {
       await applyUpdater(filePath);
       return;
     }
     if (!/\.mrpack$/i.test(file.name)) {
-      toast('仅支持 Modrinth 整合包（.mrpack）或 xue Craft launcher 安装包（.exe）', 'error', 6000);
+      toast('仅支持 Modrinth 整合包（.mrpack）、增量更新包（.zip）或 xue Craft launcher 安装包（.exe）', 'error', 6000);
       return;
     }
     confirmPackImport(filePath);

@@ -79,6 +79,8 @@ contextBridge.exposeInMainWorld('xuecraft', {
     current: () => invoke('updater:current'),
     pickInstaller: () => invoke('updater:pickInstaller'),
     applyInstaller: (filePath) => invoke('updater:applyInstaller', filePath),
+    pickUpdatePackage: () => invoke('updater:pickUpdatePackage'),
+    preparePackage: (filePath) => invoke('updater:preparePackage', filePath),
     check: () => invoke('updater:check'),
     download: () => invoke('updater:download'),
     install: () => invoke('updater:install'),

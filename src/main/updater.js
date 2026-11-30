@@ -477,6 +477,94 @@ async function downloadUpdate({ onStatus, onProgress } = {}) {
   return { ready: true, version: state.version, notes: state.notes, size: manifest.size };
 }
 
+/** 从 app.asar 头部读取 package.json 中的版本号 */
+function readAsarVersion(asarPath) {
+  let fd;
+  try {
+    fd = fs.openSync(asarPath, 'r');
+    const sizeBuf = Buffer.alloc(8);
+    if (fs.readSync(fd, sizeBuf, 0, 8, 0) !== 8) return '';
+    const headerSize = sizeBuf.readUInt32LE(4);
+    if (!headerSize || headerSize > 16 * 1024 * 1024) return '';
+    const headerBuf = Buffer.alloc(headerSize);
+    if (fs.readSync(fd, headerBuf, 0, headerSize, 8) !== headerSize) return '';
+    const raw = headerBuf.toString('utf8').replace(/^\0+/, '').replace(/\0+$/, '');
+    const header = JSON.parse(raw.slice(raw.indexOf('{')));
+    const entry = header.files && header.files['package.json'];
+    if (!entry || !entry.size) return '';
+    const offset = 8 + headerSize + parseInt(entry.offset, 10);
+    const pkgBuf = Buffer.alloc(entry.size);
+    if (fs.readSync(fd, pkgBuf, 0, entry.size, offset) !== entry.size) return '';
+    const version = String(JSON.parse(pkgBuf.toString('utf8')).version || '');
+    return /^\d+\.\d+\.\d+$/.test(version) ? version : '';
+  } catch {
+    return '';
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        /* 忽略关闭失败 */
+      }
+    }
+  }
+}
+
+/**
+ * 手动导入官网下载的增量更新包（zip），解压到待安装目录。
+ * 不直接覆盖正在运行的程序文件，由安装步骤在退出后替换。
+ */
+async function prepareUpdatePackage(filePath) {
+  if (process.platform !== 'win32') throw new Error('当前平台不支持导入更新包');
+  if (!app.isPackaged) throw new Error('开发模式不支持导入更新包，请在已安装的正式版本中使用');
+  if (isPortable()) throw new Error('便携版不支持原地更新，请从官网下载最新便携版');
+  if (!filePath || !/\.zip$/i.test(filePath)) throw new Error('请选择 xueCraft 增量更新包（.zip）');
+  if (!(await canWriteResources())) {
+    throw new Error('当前安装目录不可写，请以管理员身份运行启动器，或下载完整安装版覆盖安装');
+  }
+
+  const dir = pendingDir();
+  await fsp.rm(dir, { recursive: true, force: true });
+  await fsp.mkdir(dir, { recursive: true });
+  const payloadDir = path.join(dir, 'payload');
+  await fsp.mkdir(payloadDir, { recursive: true });
+  await extractZipFile(filePath, payloadDir);
+
+  const asarPath = path.join(payloadDir, 'app.asar');
+  try {
+    await fsp.access(asarPath);
+  } catch {
+    throw new Error('更新包内容无效：未找到 app.asar');
+  }
+  const info = await fsp.stat(asarPath);
+  if (info.size < 1024 * 1024) throw new Error('更新包内容异常：app.asar 文件过小');
+
+  let version = readAsarVersion(asarPath);
+  if (!version) {
+    const matched = path.basename(filePath).match(/(\d+\.\d+\.\d+)/);
+    version = matched ? matched[1] : '';
+  }
+  if (!/^\d+\.\d+\.\d+$/.test(version)) {
+    throw new Error('无法识别更新包版本，请从官网重新下载');
+  }
+
+  const current = currentVersion();
+  if (compareVersion(version, current) < 0) {
+    throw new Error(`更新包版本 v${version} 低于当前 v${current}`);
+  }
+
+  const state = {
+    version,
+    notes: '手动导入更新包',
+    asarPath,
+    resourcesPath: process.resourcesPath,
+    exePath: process.execPath,
+    importedAt: new Date().toISOString(),
+  };
+  await fsp.writeFile(path.join(dir, 'pending.json'), JSON.stringify(state, null, 2), 'utf8');
+  return { ready: true, version, sameVersion: compareVersion(version, current) === 0 };
+}
+
 /**
  * 重启并在后台替换 app.asar。
  * Electron 退出后才能覆盖正在使用的 asar，因此由独立 PowerShell 进程等待主进程退出。
@@ -521,8 +609,8 @@ async function installDownloadedUpdate() {
   } catch {
     throw new Error('更新包文件已丢失，请重新下载');
   }
-  if (compareVersion(state.version, currentVersion()) <= 0) {
-    throw new Error('更新包版本不高于当前版本');
+  if (compareVersion(state.version, currentVersion()) < 0) {
+    throw new Error('更新包版本低于当前版本');
   }
 
   launchApplyHelper(dir, state);
@@ -538,6 +626,7 @@ module.exports = {
   applyInstaller,
   checkForUpdates,
   downloadUpdate,
+  prepareUpdatePackage,
   installDownloadedUpdate,
   isPortable,
   SITE_ORIGIN,

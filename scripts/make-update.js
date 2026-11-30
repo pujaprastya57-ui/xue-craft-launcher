@@ -149,19 +149,17 @@ async function main() {
   const readme = [
     `xueCraft ${VERSION} 增量更新包`,
     '',
-    '适用：已安装 xueCraft 1.5.3 或更高版本的安装版，但启动器在线更新失败时手动使用。',
-    '便携版解压到临时目录运行，不能手动替换 app.asar，请下载完整便携版。',
+    '适用：已安装 xueCraft 1.5.5 或更高版本的安装版，启动器在线更新失败时手动导入。',
+    '便携版不支持导入更新包，请下载完整便携版。',
     '本包只包含启动器程序文件，不包含游戏版本、资源、存档或账号数据。',
     '',
-    '手动更新步骤：',
-    '1. 完全退出 xueCraft 启动器。',
-    '2. 解压本压缩包。',
-    '3. 打开启动器安装目录下的 resources 文件夹。',
-    '4. 用本包内的 app.asar 覆盖 resources\\app.asar。',
-    '5. 重新启动启动器，设置页应显示 v' + VERSION + '。',
+    '导入步骤（无需手动解压或覆盖文件）：',
+    '1. 打开 xueCraft 启动器，进入「设置 → 启动器更新」。',
+    '2. 点击「导入更新包」，选择本 zip 文件。',
+    '3. 启动器会自动校验版本，确认后重启并替换程序文件。',
+    '4. 重新打开后，设置页应显示 v' + VERSION + '。',
     '',
-    '如果安装目录是 C:\\Program Files 等受保护位置，请以管理员身份操作。',
-    '覆盖前建议备份原 resources\\app.asar。',
+    '如果安装目录是 C:\\Program Files 等受保护位置，请以管理员身份运行启动器。',
     '账号、存档与游戏文件都在安装目录的 data 文件夹中，请勿删除。',
     '',
   ].join('\r\n');
@@ -172,7 +170,7 @@ async function main() {
   const sha256 = crypto.createHash('sha256').update(zip).digest('hex');
   const notes =
     arg('notes') ||
-    `xue Craft launcher ${VERSION}：新增启动器在线更新，只下载更新包（约几 MB），不再拉取完整安装包。`;
+    `xue Craft launcher ${VERSION}：新增设置页「导入更新包」，在线更新失败时可手动导入 zip 自动校验并重启替换，无需覆盖文件。`;
 
   const manifest = {
     version: VERSION,

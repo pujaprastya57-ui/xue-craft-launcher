@@ -294,6 +294,17 @@ function registerIpc(getWindow) {
   ipcMain.handle('updater:applyInstaller', async (_e, filePath) =>
     updater.applyInstaller(filePath, { getWindow })
   );
+  ipcMain.handle('updater:pickUpdatePackage', async () => {
+    const result = await dialog.showOpenDialog(getWindow(), {
+      properties: ['openFile'],
+      filters: [{ name: 'xueCraft 增量更新包', extensions: ['zip'] }],
+    });
+    if (result.canceled || !result.filePaths[0]) return null;
+    return exclusive('导入更新包', () => updater.prepareUpdatePackage(result.filePaths[0]));
+  });
+  ipcMain.handle('updater:preparePackage', async (_e, filePath) =>
+    exclusive('导入更新包', () => updater.prepareUpdatePackage(filePath))
+  );
 
   // 在线增量更新：只下载 app.asar 更新包，GitHub 优先，5 秒超时回退官网
   ipcMain.handle('updater:check', () => updater.checkForUpdates({ onStatus: updateStatus }));
