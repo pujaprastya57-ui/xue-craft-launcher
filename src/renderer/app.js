@@ -586,6 +586,9 @@ async function installLoader() {
 }
 
 /* ---------------- Modrinth ---------------- */
+/** 资源列表请求序号：新的搜索会让旧的翻译结果失效 */
+let modrinthZhSeq = 0;
+
 function loadModrinthVersionFilter() {
   const select = $('#modrinthGameVersion');
   const releases = state.manifest.filter((v) => v.type === 'release').slice(0, 80);
@@ -600,7 +603,9 @@ async function searchModrinth(reset = false) {
   if (reset) {
     m.offset = 0;
     m.hits = [];
+    modrinthZhSeq += 1;
   }
+  const seq = modrinthZhSeq;
   m.loading = true;
   $('#btnModrinthSearch').disabled = true;
   if (!m.hits.length) $('#modrinthResults').innerHTML = '<div class="empty">正在搜索 Modrinth…</div>';
@@ -609,7 +614,7 @@ async function searchModrinth(reset = false) {
   if (hint) {
     hint.textContent = zh.changed
       ? `已将中文关键词转换为：${zh.query}`
-      : '支持中文搜索，会自动转换为 Modrinth 英文检索词。资源名称与简介由作者填写，常见资源已内置中文名称。';
+      : '支持中文搜索，会自动转换为 Modrinth 英文检索词；资源名称与简介会自动翻译成中文。';
   }
   try {
     const data = await api.modrinth.search({
@@ -625,12 +630,75 @@ async function searchModrinth(reset = false) {
     m.hits = reset ? data.hits : m.hits.concat(data.hits);
     m.offset += data.hits.length;
     renderModrinth();
+    translateModrinthHits(data.hits, seq).catch(() => {});
   } catch (err) {
     $('#modrinthResults').innerHTML = `<div class="empty">搜索失败：${esc(friendlyError(err))}</div>`;
   } finally {
     m.loading = false;
     $('#btnModrinthSearch').disabled = false;
   }
+}
+
+/** 把未收录资源的标题与简介自动翻译成中文；失败时保留英文原文 */
+async function translateModrinthHits(hits, seq) {
+  const targets = (hits || []).filter(
+    (hit) => !window.XueCraftZh.knownFor(hit.slug, hit.title, hit.type)
+  );
+  if (!targets.length) return;
+  // 稍等片刻，避免用户连续切换类型时为已经作废的列表发起翻译
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  if (seq !== modrinthZhSeq) return;
+  const payload = targets.map((hit) => `${hit.title}\n\n${hit.description || ''}`.trim());
+  const hasDesc = targets.map((hit) => Boolean(String(hit.description || '').trim()));
+  let translated;
+  try {
+    translated = await api.translate.texts(payload);
+  } catch {
+    return;
+  }
+  if (seq !== modrinthZhSeq) return;
+  let changed = false;
+  targets.forEach((hit, index) => {
+    const text = String((translated && translated[index]) || '');
+    if (!text || text === payload[index]) return;
+    const parts = (hasDesc[index] ? text.split(/\n+/) : [text])
+      .map((part) => part.trim())
+      .filter(Boolean);
+    if (!parts.length || !parts.some((part) => /[\u4e00-\u9fff]/.test(part))) return;
+    hit.zh = { zh: parts[0], desc: parts.slice(1).join(' ') || hit.description || '' };
+    changed = true;
+  });
+  if (changed) renderModrinth();
+}
+
+/** 资源详情弹窗：翻译完成后原地更新标题与简介 */
+async function translateProjectModal(project) {
+  const payload = `${project.title}\n\n${project.description || ''}`.trim();
+  let translated;
+  try {
+    translated = await api.translate.texts([payload]);
+  } catch {
+    return;
+  }
+  const text = String((translated && translated[0]) || '');
+  if (!text || text === payload || !state.modal || state.modal.projectId !== project.id) return;
+  const hasDesc = Boolean(String(project.description || '').trim());
+  const parts = (hasDesc ? text.split(/\n+/) : [text])
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const titleEl = $('#mdTitle');
+  const descEl = $('#mdDesc');
+  if (titleEl && parts.length && /[\u4e00-\u9fff]/.test(parts[0])) {
+    titleEl.textContent = parts[0];
+    const hasEn = titleEl.parentElement && titleEl.parentElement.querySelector('.resource-en');
+    if (parts[0] !== project.title && !hasEn) {
+      const en = document.createElement('span');
+      en.className = 'resource-en';
+      en.textContent = project.title;
+      titleEl.after(en);
+    }
+  }
+  if (descEl && parts.length > 1) descEl.textContent = parts.slice(1).join(' ');
 }
 
 function renderModrinth() {
@@ -645,7 +713,7 @@ function renderModrinth() {
   }
   list.innerHTML = m.hits
     .map((hit) => {
-      const zh = window.XueCraftZh.knownFor(hit.slug, hit.title);
+      const zh = hit.zh || window.XueCraftZh.knownFor(hit.slug, hit.title, hit.type);
       const title = zh ? zh.zh : hit.title;
       const desc = (zh && zh.desc) || hit.description || '';
       const enTitle = zh && zh.zh !== hit.title ? `<span class="resource-en">${esc(hit.title)}</span>` : '';
@@ -694,7 +762,7 @@ async function openProjectModal(projectId) {
       .map((v) => `<option value="${esc(v.id)}" ${v.id === state.selectedVersion ? 'selected' : ''}>${esc(v.id)}（${esc(v.gameVersion)}）</option>`)
       .join('');
 
-    const zh = window.XueCraftZh.knownFor(project.slug, project.title);
+    const zh = window.XueCraftZh.knownFor(project.slug, project.title, project.project_type || type);
     const projectTitle = zh ? zh.zh : project.title;
     const projectDesc = (zh && zh.desc) || project.description || '';
     const enTitle = zh && zh.zh !== project.title ? `<span class="resource-en">${esc(project.title)}</span>` : '';
@@ -704,8 +772,8 @@ async function openProjectModal(projectId) {
         <div class="modal-head">
           <div class="resource-icon">${project.icon_url ? `<img src="${esc(project.icon_url)}" alt="" loading="lazy" />` : '✦'}</div>
           <div style="flex:1">
-            <h3>${esc(projectTitle)}</h3>${enTitle}
-            <p>${esc(projectDesc)}</p>
+            <h3 id="mdTitle">${esc(projectTitle)}</h3>${enTitle}
+            <p id="mdDesc">${esc(projectDesc)}</p>
             <div class="chip-row" style="margin-top:8px">
               <span class="chip">${esc(type === 'mod' ? 'Mod' : type === 'modpack' ? '整合包' : type === 'resourcepack' ? '资源包' : type === 'shader' ? '光影' : '数据包')}</span>
               <span class="chip">↓ ${Number(project.downloads || 0).toLocaleString('en-US')}</span>
@@ -755,6 +823,7 @@ async function openProjectModal(projectId) {
         </div>
       </div>`;
     openModal(html);
+    if (!zh) translateProjectModal(project).catch(() => {});
 
     if (type === 'datapack' && state.selectedVersion) {
       await loadWorldOptions($('#mdTarget')?.value || state.selectedVersion);

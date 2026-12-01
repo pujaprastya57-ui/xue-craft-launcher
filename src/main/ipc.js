@@ -14,6 +14,7 @@ const fabric = require('./loaders/fabric');
 const forge = require('./loaders/forge');
 const modrinthApi = require('./modrinth/api');
 const modrinthInstaller = require('./modrinth/installer');
+const translate = require('./translate');
 const updater = require('./updater');
 
 /** 版本目录名校验：禁止路径分隔符与 ..，防止渲染进程传入穿越路径 */
@@ -267,6 +268,8 @@ function registerIpc(getWindow) {
   // ---------- Modrinth ----------
   ipcMain.handle('modrinth:search', (_e, options) => modrinthApi.search(options || {}));
   ipcMain.handle('modrinth:project', (_e, id) => modrinthApi.getProject(id));
+  // 资源标题/简介的中文翻译（Modrinth 只有英文元数据）
+  ipcMain.handle('translate:texts', (_e, texts) => translate.translateTexts(texts));
   ipcMain.handle('modrinth:versions', (_e, { projectId, gameVersion, loader }) =>
     modrinthApi.getVersions(projectId, { gameVersion, loader })
   );

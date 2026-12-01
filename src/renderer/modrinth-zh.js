@@ -305,12 +305,18 @@
     return String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
   }
 
-  /** 查找常见资源的中文名称与简介 */
-  function knownFor(slug, title) {
+  /**
+   * 查找常见资源的中文名称与简介
+   * @param {string} slug 资源 slug
+   * @param {string} title 资源英文标题
+   * @param {string} [type] 资源类型；非 Mod 只做完整名称匹配，避免整合包/光影标题里含 Mod 关键词时误用
+   */
+  function knownFor(slug, title, type) {
     const bySlug = normalize(slug);
     const byTitle = normalize(title);
     if (bySlug && KNOWN[bySlug]) return KNOWN[bySlug];
     if (byTitle && KNOWN[byTitle]) return KNOWN[byTitle];
+    if (type && type !== 'mod') return null;
     let bestKey = '';
     for (const key of Object.keys(KNOWN)) {
       if (key.length >= 5 && bySlug.includes(key) && key.length > bestKey.length) bestKey = key;

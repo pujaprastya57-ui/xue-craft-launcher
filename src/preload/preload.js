@@ -56,6 +56,11 @@ contextBridge.exposeInMainWorld('xuecraft', {
     installPackFile: (filePath) => invoke('modrinth:installPackFile', filePath),
   },
 
+  // 资源名称与简介的英文 → 中文翻译
+  translate: {
+    texts: (texts) => invoke('translate:texts', texts),
+  },
+
   // 拖拽文件时获取本地路径（Electron 32+ 已移除 File.path）
   getPathForFile: (file) => {
     try {
