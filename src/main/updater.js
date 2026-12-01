@@ -318,6 +318,23 @@ async function locatePayloadAsar(payloadDir, timeoutMs = 8000) {
   }
 }
 
+/** 在待安装子目录中解压更新包并定位 app.asar（在线下载与手动导入共用） */
+async function extractPayload(dir, zipPath) {
+  const payloadDir = path.join(dir, 'payload');
+  await fsp.mkdir(payloadDir, { recursive: true });
+  await extractZipFile(zipPath, payloadDir);
+  const asarPath = await locatePayloadAsar(payloadDir);
+  if (!asarPath) {
+    throw new Error(`更新包内容无效：未找到 app.asar（解压后目录：${listDirNames(payloadDir)}）`);
+  }
+  return asarPath;
+}
+
+/** 记录待安装状态，重启后由更新助手替换 app.asar */
+async function writePendingState(state) {
+  await fsp.writeFile(path.join(pendingDir(), 'pending.json'), JSON.stringify(state, null, 2), 'utf8');
+}
+
 /** 规范化更新清单，允许 zip 使用相对路径 */
 function normalizeManifest(raw, source) {
   if (!raw || typeof raw !== 'object') throw new Error('更新清单格式无效');
@@ -558,14 +575,7 @@ async function downloadUpdate({ onStatus, onProgress } = {}) {
   }
 
   if (onStatus) onStatus({ phase: 'extract', message: '正在解压更新包…' });
-  const payloadDir = path.join(dir, 'payload');
-  await fsp.mkdir(payloadDir, { recursive: true });
-  await extractZipFile(packagePath, payloadDir);
-
-  const asarPath = await locatePayloadAsar(payloadDir);
-  if (!asarPath) {
-    throw new Error(`更新包内容无效：未找到 app.asar（解压后目录：${listDirNames(payloadDir)}）`);
-  }
+  const asarPath = await extractPayload(dir, packagePath);
   await fsp.rm(packagePath, { force: true }).catch(() => {});
 
   const state = {
@@ -576,7 +586,7 @@ async function downloadUpdate({ onStatus, onProgress } = {}) {
     exePath: process.execPath,
     downloadedAt: new Date().toISOString(),
   };
-  await fsp.writeFile(path.join(pendingDir(), 'pending.json'), JSON.stringify(state, null, 2), 'utf8');
+  await writePendingState(state);
 
   if (onStatus) {
     onStatus({ phase: 'done', message: `更新包 v${manifest.version} 已下载完成，重启后生效` });
@@ -631,14 +641,7 @@ async function prepareUpdatePackage(filePath) {
   }
 
   const dir = await createPendingRun();
-  const payloadDir = path.join(dir, 'payload');
-  await fsp.mkdir(payloadDir, { recursive: true });
-  await extractZipFile(filePath, payloadDir);
-
-  const asarPath = await locatePayloadAsar(payloadDir);
-  if (!asarPath) {
-    throw new Error(`更新包内容无效：未找到 app.asar（解压后目录：${listDirNames(payloadDir)}）`);
-  }
+  const asarPath = await extractPayload(dir, filePath);
   const info = await ofs.promises.stat(asarPath);
   if (info.size < 1024 * 1024) throw new Error('更新包内容异常：app.asar 文件过小');
 
@@ -664,7 +667,7 @@ async function prepareUpdatePackage(filePath) {
     exePath: process.execPath,
     importedAt: new Date().toISOString(),
   };
-  await fsp.writeFile(path.join(pendingDir(), 'pending.json'), JSON.stringify(state, null, 2), 'utf8');
+  await writePendingState(state);
   return { ready: true, version, sameVersion: compareVersion(version, current) === 0 };
 }
 
@@ -788,13 +791,10 @@ async function installDownloadedUpdate() {
 module.exports = {
   currentVersion,
   compareVersion,
-  detectInstallerVersion,
-  isLikelyInstaller,
   applyInstaller,
   checkForUpdates,
   downloadUpdate,
   prepareUpdatePackage,
   installDownloadedUpdate,
-  isPortable,
   SITE_ORIGIN,
 };

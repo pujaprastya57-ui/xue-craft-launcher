@@ -190,12 +190,6 @@ async function downloadFile(
   throw lastError;
 }
 
-async function downloadBuffer(url, options = {}) {
-  const res = await fetchWithTimeout(url, options, options.timeout || 30000);
-  if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText} - ${url}`);
-  return Buffer.from(await res.arrayBuffer());
-}
-
 async function fileSha1(file) {
   const hash = crypto.createHash('sha1');
   await pipeline(fs.createReadStream(file), new (require('node:stream').Writable)({
@@ -207,8 +201,4 @@ async function fileSha1(file) {
   return hash.digest('hex');
 }
 
-function sha1(text) {
-  return crypto.createHash('sha1').update(text).digest('hex');
-}
-
-module.exports = { USER_AGENT, MIRROR_HOST, toMirror, fetchJson, downloadFile, downloadBuffer, fileSha1, sha1, sleep };
+module.exports = { USER_AGENT, fetchJson, downloadFile, fileSha1 };

@@ -116,11 +116,6 @@ function gameDir(versionId) {
   return ensureDirSync(cfg.gameDir);
 }
 
-/** 版本隔离目录：始终为 versions/<id>，用于存放版本 json/jar/natives 及隔离的游戏数据 */
-function instanceDir(versionId) {
-  return dirs.version(versionId);
-}
-
 async function readJson(file, fallback = null) {
   try {
     return JSON.parse(await fsp.readFile(file, 'utf8'));
@@ -135,15 +130,6 @@ async function writeJson(file, data) {
   return file;
 }
 
-async function exists(file) {
-  try {
-    await fsp.access(file);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 module.exports = {
   DEFAULT_CONFIG,
   init,
@@ -155,9 +141,7 @@ module.exports = {
   loadConfig,
   saveConfig,
   gameDir,
-  instanceDir,
   readJson,
   writeJson,
-  exists,
   ensureDirSync,
 };
