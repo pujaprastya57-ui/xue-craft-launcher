@@ -38,8 +38,13 @@ function dirWritable(dir) {
 //
 // ⚠️ 必须位于「安装目录之外」：electron-builder 的 NSIS 卸载器在更新时会把整个
 // $INSTDIR（含运行时生成的 data 文件夹）搬进临时目录后丢弃，导致每次更新都丢档。
-// 因此安装版默认使用安装目录的「兄弟目录」——与安装目录同盘、稳定，卸载器不会触碰。
-// 便携版没有卸载器，数据继续跟 exe 放一起，方便整体移动/拷贝。
+//
+// 目录结构（安装版）：
+//   <安装盘>:\xclcore\                 统一的启动器根目录
+//     xue Craft launcher\              程序安装目录（exe 所在目录）
+//     xueCraft\                        数据目录（minecraft、login、config.json、updater）
+// 便携版：数据放在 exe 同级 xueCraft 文件夹，和安装版结构保持一致。
+const CORE_DIR_NAME = 'xclcore';
 const DATA_DIR_NAME = 'xueCraft';
 /** 数据目录归属标记：写入数据根目录，用于区分本启动器的数据与用户自己的同名文件夹 */
 const DATA_MARKER = '.xuecraft-data';
@@ -49,18 +54,22 @@ function samePath(a, b) {
   const y = path.resolve(b);
   return process.platform === 'win32' ? x.toLowerCase() === y.toLowerCase() : x === y;
 }
+/** 统一根目录：<安装盘>:\xclcore */
+function coreRootDir(installDir) {
+  return path.join(path.parse(path.resolve(installDir)).root, CORE_DIR_NAME);
+}
 /**
- * 安装版的数据根目录：默认使用安装目录的「兄弟目录」xueCraft。
- * 若安装目录本身就叫 xueCraft（旧文档推荐过 D:\Games\xueCraft），兄弟目录会与安装目录
- * 重合，此时改用 xueCraft-data，避免数据被写回安装目录、进而被卸载/更新清空。
+ * 安装版的数据根目录：<安装盘>:\xclcore\xueCraft。
+ * 若安装目录本身在 xclcore 下（正常安装），数据目录与安装目录互为兄弟，卸载/更新不会触碰。
  */
 function defaultDataRoot(installDir) {
-  if (!app.isPackaged || process.env.PORTABLE_EXECUTABLE_DIR) {
-    return path.join(installDir, 'data');
-  }
-  const parent = path.dirname(installDir);
-  const primary = path.join(parent, DATA_DIR_NAME);
-  if (samePath(primary, installDir)) return path.join(parent, `${DATA_DIR_NAME}-data`);
+  // 开发模式：数据留在项目目录内，不污染系统盘
+  if (!app.isPackaged) return path.join(installDir, 'data');
+  // 便携版：数据放在 exe 同级 xueCraft 文件夹
+  if (process.env.PORTABLE_EXECUTABLE_DIR) return path.join(installDir, DATA_DIR_NAME);
+  const core = coreRootDir(installDir);
+  const primary = path.join(core, DATA_DIR_NAME);
+  if (samePath(primary, installDir)) return path.join(core, `${DATA_DIR_NAME}-data`);
   return primary;
 }
 /** child 是否位于 parent 目录之内（含相等） */
@@ -71,13 +80,15 @@ function isInside(child, parent) {
   return c === p || c.startsWith(p);
 }
 let LAUNCHER_ROOT = defaultDataRoot(INSTALL_DIR);
-// 兜底：兄弟目录不可写（如装在 Program Files）或意外落在安装目录内时，改用用户目录
-if (
-  app.isPackaged &&
-  !process.env.PORTABLE_EXECUTABLE_DIR &&
-  (isInside(LAUNCHER_ROOT, INSTALL_DIR) || !dirWritable(LAUNCHER_ROOT))
-) {
-  LAUNCHER_ROOT = path.join(app.getPath('appData'), 'xueCraft-data');
+// 兜底：<安装盘>:\xclcore 不可写（如装在 C 盘且当前不是管理员）时，依次尝试
+// 安装目录的兄弟目录，最后回退到用户目录，保证程序仍然可用。
+if (app.isPackaged && !process.env.PORTABLE_EXECUTABLE_DIR) {
+  const candidates = [
+    defaultDataRoot(INSTALL_DIR),
+    path.join(path.dirname(INSTALL_DIR), DATA_DIR_NAME),
+  ];
+  const picked = candidates.find((dir) => !isInside(dir, INSTALL_DIR) && dirWritable(dir));
+  LAUNCHER_ROOT = picked || path.join(app.getPath('appData'), 'xueCraft-data');
 }
 
 // 已知的旧数据位置（仅用于读取并迁移，不再写入）。按新旧程度排序，优先迁移最新的。
@@ -89,7 +100,72 @@ const EXPLICIT_LEGACY_ROOTS = [
   path.join(app.getPath('appData'), 'TraeCraft'), // 更早版本
 ];
 
-/** 收集所有可能存在旧数据的目录：已知位置 + 安装目录兄弟目录里的 xueCraft* 数据目录 */
+/** 统一根目录是否已经初始化过（带归属标记），用于决定是否需要在全盘查找旧数据 */
+function coreRootInitialized() {
+  try {
+    return fs.existsSync(path.join(LAUNCHER_ROOT, DATA_MARKER));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 在安装盘下查找旧版数据目录（如 H:\mcqd\xueCraft）。
+ * 只在首次使用 xclcore 结构时执行一次，避免每次启动都扫描磁盘。
+ */
+function discoverDriveLegacyRoots() {
+  const out = [];
+  const driveRoot = path.parse(path.resolve(INSTALL_DIR)).root;
+  const skip = new Set([
+    'windows',
+    'program files',
+    'program files (x86)',
+    'programdata',
+    'users',
+    'recovery',
+    'perflogs',
+    'msocache',
+    'config.msi',
+    '$recycle.bin',
+    'system volume information',
+    '$windows.~bt',
+    '$windows.~ws',
+  ]);
+  let entries = [];
+  try {
+    entries = fs.readdirSync(driveRoot, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  let scanned = 0;
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const name = entry.name.toLowerCase();
+    if (skip.has(name)) continue;
+    const parent = path.join(driveRoot, entry.name);
+    if (samePath(parent, path.resolve(INSTALL_DIR))) continue;
+    if (samePath(parent, path.dirname(path.resolve(INSTALL_DIR)))) continue;
+    if (/^xuecraft/i.test(entry.name)) {
+      if (isLauncherDataDir(parent)) out.push(parent);
+      continue;
+    }
+    if (scanned++ > 500) break;
+    let kids = [];
+    try {
+      kids = fs.readdirSync(parent, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const kid of kids) {
+      if (!kid.isDirectory() || !/^xuecraft/i.test(kid.name)) continue;
+      const full = path.join(parent, kid.name);
+      if (isLauncherDataDir(full)) out.push(full);
+    }
+  }
+  return out;
+}
+
+/** 收集所有可能存在旧数据的目录：已知位置 + 安装目录兄弟目录 + 安装盘下的旧数据目录 */
 function discoverLegacyRoots() {
   const roots = [];
   const seen = new Set();
@@ -120,6 +196,11 @@ function discoverLegacyRoots() {
     }
   } catch {
     /* 读不到父目录就忽略 */
+  }
+  // 首次使用 xclcore 结构时，安装目录已搬走，旧数据可能在同盘的其他目录（如 H:\mcqd\xueCraft）
+  // 仅安装版需要全盘查找；开发模式与便携版保持轻量，避免启动时扫描磁盘
+  if (app.isPackaged && !process.env.PORTABLE_EXECUTABLE_DIR && !coreRootInitialized()) {
+    for (const dir of discoverDriveLegacyRoots()) add(dir);
   }
   return roots;
 }
@@ -189,8 +270,10 @@ function moveDirContents(src, dest) {
 // - 全部迁移失败且新目录为空时，回退到旧目录继续运行并提示用户。
 let migrationOk = true;
 let migrationNote = '';
+// 只扫描一次，迁移与清理共用同一份结果（首次启动时扫盘较慢，避免重复扫描）
+const LEGACY_ROOTS = discoverLegacyRoots();
 function migrateLegacyDataDir() {
-  const legacy = discoverLegacyRoots();
+  const legacy = LEGACY_ROOTS;
   let hasData = hasUserData(LAUNCHER_ROOT);
   let failedRoot = null;
   let failedErr = null;
@@ -230,10 +313,10 @@ function migrateLegacyDataDir() {
 }
 migrationOk = migrateLegacyDataDir();
 
-// 迁移完成后清理已知旧位置的空壳目录（仅在确认没有任何账号或游戏文件时才删除）。
-// 注意：只清理 EXPLICIT_LEGACY_ROOTS，不会删除扫描到的兄弟目录，避免误删无关文件夹。
+// 迁移完成后清理旧位置的空壳目录（仅在确认没有任何账号或游戏文件时才删除）。
+// 包括已知位置与本次扫描到的旧数据目录（如 H:\mcqd\xueCraft），迁移成功后旧目录不再保留。
 if (migrationOk) {
-  for (const dir of EXPLICIT_LEGACY_ROOTS) {
+  for (const dir of LEGACY_ROOTS) {
     if (samePath(dir, LAUNCHER_ROOT)) continue;
     try {
       if (fs.existsSync(dir) && !hasUserData(dir)) fs.rmSync(dir, { recursive: true, force: true });
@@ -443,7 +526,7 @@ app.whenReady().then(() => {
       type: 'error',
       title: '安装目录不可写',
       message: '无法在数据目录内写入数据。',
-      detail: `所有账号、存档与缓存都保存在 ${LAUNCHER_ROOT}，但当前没有写入权限。\n\n请改用以下任一方式：\n1. 以管理员身份运行本启动器；\n2. 重新安装到你有写入权限的目录（如 D:\\Games\\xueCraft）。`,
+      detail: `所有账号、存档与缓存都保存在 ${LAUNCHER_ROOT}，但当前没有写入权限。\n\n请改用以下任一方式：\n1. 以管理员身份运行本启动器；\n2. 重新安装到你有写入权限的盘符（安装程序默认使用 <盘符>:\\xclcore\\xue Craft launcher）。`,
       buttons: ['退出'],
       noLink: true,
     });
