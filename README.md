@@ -1,13 +1,13 @@
 # xue Craft launcher
 
-当前最新版本：v1.6.2
+当前最新版本：v1.6.3
 
-> ⚠️ **重要：v1.6.0 及更早版本已停止更新，请升级到 v1.6.2。**
-> v1.5.8 及更早版本已全部停止使用并下架（发行版与代码标签均已从 GitHub 删除，官网不再提供下载）；v1.5.9 与 v1.6.0 仅作 GitHub 归档保留，官网不再提供。v1.6.0 及更早版本的在线更新与导入更新包会报"未找到 app.asar"（Electron 把 `.asar` 路径当成压缩包目录），已在 v1.6.1 修复；这些旧版无法通过更新包自行升级，请直接下载 v1.6.2 安装版覆盖安装，账号与游戏会自动保留。
+> ⚠️ **重要：v1.6.2 及更早版本已停止更新，请升级到 v1.6.3。**
+> v1.5.8 及更早版本已全部停止使用并下架（发行版与代码标签均已从 GitHub 删除，官网不再提供下载）；v1.5.9 与 v1.6.0 仅作 GitHub 归档保留，官网不再提供。v1.6.0 及更早版本的在线更新与导入更新包会报"未找到 app.asar"（Electron 把 `.asar` 路径当成压缩包目录），已在 v1.6.1 修复。v1.6.2 及更早版本点击"立即重启并更新"后不会重启、版本也不会变化（更新助手随主进程一起被结束），已在 v1.6.3 修复。这些旧版无法通过更新包自行升级，请直接下载 v1.6.3 安装版覆盖安装一次，账号与游戏会自动保留。
 
 基于 Electron 的第三方非官方 Minecraft Windows 启动器，提供微软正版账号登录、游戏版本管理、加载器安装、Modrinth 资源检索与整合包更新等功能。
 
-[下载最新发行版](https://github.com/pujaprastya57-ui/xue-craft-launcher/releases/latest) · [查看 v1.6.2 发布说明](https://github.com/pujaprastya57-ui/xue-craft-launcher/releases/tag/v1.6.2) · [☕ 爱发电支持](https://ifdian.net/a/nxueingnb)
+[下载最新发行版](https://github.com/pujaprastya57-ui/xue-craft-launcher/releases/latest) · [查看 v1.6.3 发布说明](https://github.com/pujaprastya57-ui/xue-craft-launcher/releases/tag/v1.6.3) · [☕ 爱发电支持](https://ifdian.net/a/nxueingnb)
 
 ## 功能
 
@@ -30,15 +30,15 @@
 
 ### 安装版（推荐）
 
-下载 `xueCraft-Setup-1.6.2.exe`，运行后按照安装向导操作。安装版支持桌面快捷方式、开始菜单快捷方式和自定义安装目录。
+下载 `xueCraft-Setup-1.6.3.exe`，运行后按照安装向导操作。安装版支持桌面快捷方式、开始菜单快捷方式和自定义安装目录。
 
 **数据在安装目录旁边**：安装目录的上一级会创建 `xueCraft` 数据文件夹，内部再分为 `minecraft`（游戏数据）与 `login`（登录数据）两个独立文件夹。例如安装到 `D:\Games\xueCraft launcher`，数据就存放在 `D:\Games\xueCraft`。建议选在非系统盘；若上一级目录不可写，会自动改用 `%APPDATA%\xueCraft-data`；若安装目录本身就叫 `xueCraft`（会与数据目录重合），数据同样改用旁边的 `xueCraft-data`。
 
 ### 便携版
 
-下载 `xueCraft-1.6.2-portable.exe`，无需安装即可运行。数据保存在该 exe 所在文件夹的 `data` 子目录中，适合放在 U 盘或移动硬盘随身携带。
+下载 `xueCraft-1.6.3-portable.exe`，无需安装即可运行。数据保存在该 exe 所在文件夹的 `data` 子目录中，适合放在 U 盘或移动硬盘随身携带。
 
-首次启动时需要阅读并同意内置法律与隐私条款。v1.6.0 及更早版本已停止更新，请直接运行 v1.6.2 安装版覆盖安装，无需先卸载旧版。
+首次启动时需要阅读并同意内置法律与隐私条款。v1.6.0 及更早版本已停止更新，请直接运行 v1.6.3 安装版覆盖安装，无需先卸载旧版。
 
 ### 在线更新
 

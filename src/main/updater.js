@@ -130,15 +130,17 @@ function isLikelyInstaller(filePath) {
  */
 function launchInstaller(filePath) {
   try {
-    const child = spawn(filePath, ['/S', '--force-run'], {
-      detached: true,
+    // 与更新助手相同：主进程直接 spawn 的子进程会随主进程退出被结束，
+    // 需通过 cmd /c start 交给系统启动器拉起。
+    const command = `start "" "${filePath}" /S --force-run`;
+    const child = spawn('cmd.exe', ['/c', command], {
       stdio: 'ignore',
       windowsHide: true,
+      windowsVerbatimArguments: true,
     });
     child.on('error', () => {
       shell.openPath(filePath).catch(() => {});
     });
-    child.unref();
     return true;
   } catch (err) {
     console.error('[xueCraft] 启动安装包失败:', err);
@@ -666,11 +668,23 @@ async function prepareUpdatePackage(filePath) {
   return { ready: true, version, sameVersion: compareVersion(version, current) === 0 };
 }
 
+/** 更新助手日志：保留在数据目录，更新失败时可以据此定位 */
+function applyLogPath() {
+  return path.join(paths.root(), 'updater', 'apply.log');
+}
+
 /**
  * 重启并在后台替换 app.asar。
  * Electron 退出后才能覆盖正在使用的 asar，因此由独立 PowerShell 进程等待主进程退出。
+ *
+ * 注意：主进程直接 spawn 的 `detached` 子进程会被 Electron 一并结束，
+ * 曾导致点击“立即重启并更新”后既不重启也不更新。这里改为写入 .ps1 脚本，
+ * 再用 `cmd /c start` 交给系统启动器拉起，从而真正脱离主进程。
  */
 function launchApplyHelper(dir, state) {
+  const updaterDir = path.dirname(dir);
+  const scriptPath = path.join(updaterDir, 'apply-update.ps1');
+  const logPath = applyLogPath();
   const q = (v) => `'${String(v).replace(/'/g, "''")}'`;
   const target = path.join(state.resourcesPath, 'app.asar');
   const script = [
@@ -679,20 +693,47 @@ function launchApplyHelper(dir, state) {
     `$dst = ${q(target)}`,
     `$exe = ${q(state.exePath)}`,
     `$pending = ${q(dir)}`,
-    'while (Get-Process -Id $targetPid -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 400 }',
-    'Start-Sleep -Milliseconds 700',
-    'for ($i = 0; $i -lt 30; $i++) { try { Copy-Item -LiteralPath $src -Destination $dst -Force -ErrorAction Stop; break } catch { Start-Sleep -Milliseconds 500 } }',
-    'Remove-Item -LiteralPath $pending -Recurse -Force -ErrorAction SilentlyContinue',
+    `$log = ${q(logPath)}`,
+    `$self = ${q(scriptPath)}`,
+    "function Write-Log([string]$text) { try { [System.IO.File]::AppendAllText($log, ((Get-Date).ToString('s') + ' ' + $text + [Environment]::NewLine)) } catch {} }",
+    "Write-Log 'helper started'",
+    'for ($w = 0; $w -lt 600; $w++) { if (-not (Get-Process -Id $targetPid -ErrorAction SilentlyContinue)) { break }; Start-Sleep -Milliseconds 100 }',
+    "Write-Log 'launcher exited'",
+    'Start-Sleep -Milliseconds 600',
+    '$ok = $false',
+    '$size = 0',
+    'for ($i = 0; $i -lt 60; $i++) { try { Copy-Item -LiteralPath $src -Destination $dst -Force -ErrorAction Stop; $size = (Get-Item -LiteralPath $dst).Length; if ($size -eq (Get-Item -LiteralPath $src).Length) { $ok = $true; break } } catch { Start-Sleep -Milliseconds 500 } }',
+    "if ($ok) { Write-Log ('asar replaced, ' + $size + ' bytes'); Remove-Item -LiteralPath $pending -Recurse -Force -ErrorAction SilentlyContinue } else { Write-Log 'asar replace FAILED' }",
+    "Write-Log 'restarting launcher'",
     'Start-Process -FilePath $exe',
-  ].join('; ');
+    'Remove-Item -LiteralPath $self -Force -ErrorAction SilentlyContinue',
+  ].join('\r\n');
 
-  const child = spawn(
-    'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', script],
-    { detached: true, stdio: 'ignore', windowsHide: true }
-  );
+  // PowerShell 5 需要 BOM 才能正确识别 UTF-8 中的中文路径
+  fs.writeFileSync(scriptPath, `\ufeff${script}`, 'utf8');
+
+  const command = `start "" /b powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "${scriptPath}"`;
+  const child = spawn('cmd.exe', ['/c', command], {
+    stdio: 'ignore',
+    windowsHide: true,
+    windowsVerbatimArguments: true,
+  });
   child.on('error', (err) => console.error('[xueCraft] 启动更新助手失败:', err));
-  child.unref();
+}
+
+/** 等待更新助手写下第一行日志，确认它已经真正运行 */
+async function waitHelperStarted(logPath, sizeBefore, timeoutMs = 6000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      const stat = await fsp.stat(logPath);
+      if (stat.size > sizeBefore) return true;
+    } catch {
+      /* 日志尚未生成 */
+    }
+    if (Date.now() >= deadline) return false;
+    await sleep(150);
+  }
 }
 
 /** 安装已下载的更新包并重启 */
@@ -721,13 +762,26 @@ async function installDownloadedUpdate() {
     throw new Error('更新包版本低于当前版本');
   }
 
+  const logPath = applyLogPath();
+  let sizeBefore = 0;
+  try {
+    sizeBefore = (await fsp.stat(logPath)).size;
+  } catch {
+    /* 首次更新时还没有日志 */
+  }
+
   launchApplyHelper(dir, {
     ...state,
     asarPath,
     resourcesPath: process.resourcesPath,
     exePath: process.execPath,
   });
-  setTimeout(() => app.exit(0), 900);
+
+  // 确认助手已启动再退出，避免更新助手没起来而启动器已经关掉
+  if (!(await waitHelperStarted(logPath, sizeBefore))) {
+    throw new Error('更新助手启动失败，请重试；若仍然失败，请从官网下载最新安装包覆盖安装');
+  }
+  setTimeout(() => app.exit(0), 300);
   return { applying: true, version: state.version };
 }
 
