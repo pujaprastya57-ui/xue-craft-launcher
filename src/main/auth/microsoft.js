@@ -6,7 +6,16 @@ const paths = require('../core/paths');
 const { sleep, USER_AGENT } = require('../core/http');
 
 // 官方 Minecraft 启动器客户端 ID（MSA 应用）
+// 内置公共 client id 仅作兜底，建议在设置中填写自有 Entra 应用 ID
 const CLIENT_ID = '00000000402b5328';
+
+function resolveClientId() {
+  try {
+    return paths.loadConfig().msClientId || CLIENT_ID;
+  } catch {
+    return CLIENT_ID;
+  }
+}
 // 设备代码流的 scope（设备代码需在设置中填写自有的 Entra 应用 ID）
 const SCOPE = 'XboxLive.signin offline_access';
 const AUTHORITY = 'https://login.microsoftonline.com/consumers/oauth2/v2.0';
@@ -84,7 +93,7 @@ async function postJson(url, data, headers = {}) {
 /** 构造微软官方登录页地址（浏览器授权码流） */
 function buildAuthorizeUrl() {
   const url = new URL(LIVE_AUTHORIZE);
-  url.searchParams.set('client_id', CLIENT_ID);
+  url.searchParams.set('client_id', resolveClientId());
   url.searchParams.set('response_type', 'code');
   url.searchParams.set('scope', LIVE_SCOPE);
   url.searchParams.set('redirect_uri', LIVE_REDIRECT);
@@ -97,7 +106,7 @@ function buildAuthorizeUrl() {
  */
 async function loginWithLiveCode(code) {
   const res = await postForm(LIVE_TOKEN, {
-    client_id: CLIENT_ID,
+    client_id: resolveClientId(),
     code,
     grant_type: 'authorization_code',
     redirect_uri: LIVE_REDIRECT,
@@ -219,7 +228,7 @@ function publicAccount(account) {
 }
 
 /** 轮询设备代码，登录成功后保存账号 */
-async function pollForAccount(deviceCode, { interval = 5, expiresIn = 900, clientId = CLIENT_ID, onStatus } = {}) {
+async function pollForAccount(deviceCode, { interval = 5, expiresIn = 900, clientId = resolveClientId(), onStatus } = {}) {
   const deadline = Date.now() + expiresIn * 1000;
   let wait = interval;
   while (Date.now() < deadline) {
@@ -267,14 +276,14 @@ async function refreshAccount(account) {
   if ((account.flow || 'live') === 'device') {
     res = await postForm(`${AUTHORITY}/token`, {
       grant_type: 'refresh_token',
-      client_id: account.msClientId || CLIENT_ID,
+      client_id: account.msClientId || resolveClientId(),
       scope: SCOPE,
       refresh_token: account.refreshToken,
     });
   } else {
     res = await postForm(LIVE_TOKEN, {
       grant_type: 'refresh_token',
-      client_id: CLIENT_ID,
+      client_id: account.msClientId || resolveClientId(),
       scope: LIVE_SCOPE,
       redirect_uri: LIVE_REDIRECT,
       refresh_token: account.refreshToken,

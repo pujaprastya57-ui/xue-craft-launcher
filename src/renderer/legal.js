@@ -93,6 +93,13 @@
           </tbody>
         </table>
         <p class="legal-note">除上述为提供功能所必需的通信外，本启动器不向任何第三方共享您的个人信息；账号令牌不会发送给微软认证服务以外的对象。</p>
+        <h4>第三方组件与数据许可</h4>
+        <p>本启动器包含或使用以下第三方作品，相关权利归各自作者所有：</p>
+        <ul>
+          <li>Electron 与 Chromium：分别按 MIT 许可证与 BSD 风格许可证分发，完整许可文本随安装目录中的 LICENSE.electron.txt、LICENSES.chromium.html 提供。</li>
+          <li>CFPA 中文术语数据：来自 CFPATools/i18n-dict（由 CFPAOrg/Minecraft-Mod-Language-Package 的 zh_cn 翻译整理），按 CC BY-NC-SA 4.0 许可使用，仅在本机用于对齐资源术语的中文标准译名，不用于商业用途，详见 https://creativecommons.org/licenses/by-nc-sa/4.0/ 。</li>
+        </ul>
+        <p class="legal-note">本启动器不内置、不分发 Minecraft 游戏本体文件，也不调用任何在线翻译服务。</p>
       `,
     },
   ];

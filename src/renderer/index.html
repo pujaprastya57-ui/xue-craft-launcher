@@ -273,9 +273,9 @@
                   <div class="hint" id="javaHint">未指定时启动器会自动选择合适版本，缺失时自动下载 Temurin。</div>
                 </div>
                 <div class="field">
-                  <label>设备代码客户端 ID（高级）</label>
-                  <input id="setMsClientId" placeholder="00000000402b5328" />
-                  <div class="hint">仅「设备代码登录」使用，需填自有 Entra 应用 ID（已开启设备代码流）；浏览器登录始终使用官方 ID。</div>
+                  <label>Microsoft 登录应用 ID（高级）</label>
+                  <input id="setMsClientId" placeholder="留空则使用内置默认值" />
+                  <div class="hint">建议填写你自己在 Azure / Entra 注册的 client id（需同时开启桌面应用与设备代码流）；留空时使用内置默认 ID。</div>
                 </div>
                 <div class="field">
                   <label>版本隔离</label>

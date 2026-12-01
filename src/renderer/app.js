@@ -614,7 +614,7 @@ async function searchModrinth(reset = false) {
   if (hint) {
     hint.textContent = zh.changed
       ? `已将中文关键词转换为：${zh.query}`
-      : '支持中文搜索，会自动转换为 Modrinth 英文检索词；资源名称与简介会自动翻译成中文。';
+      : '支持中文搜索，会自动转换为 Modrinth 英文检索词；资源名称保留英文，常见资源类型与术语显示中文标准译名。';
   }
   try {
     const data = await api.modrinth.search({
@@ -1243,7 +1243,7 @@ async function saveSettings() {
     useMirror: $('#setMirror').checked,
     isolation: $('#setIsolation').checked,
     javaPath: $('#setJavaPath').value,
-    msClientId: $('#setMsClientId').value.trim() || '00000000402b5328',
+    msClientId: $('#setMsClientId').value.trim(),
     autoCheckUpdate: $('#setAutoUpdate').checked,
   };
   if (patch.memoryMax < patch.memoryMin) {

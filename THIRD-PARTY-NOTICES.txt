@@ -1,0 +1,29 @@
+xue Craft launcher 第三方组件与数据许可说明
+
+本软件包含或使用以下第三方作品，相关权利归各自作者所有。
+
+1. Electron
+   许可证：MIT
+   项目地址：https://github.com/electron/electron
+   完整许可文本随安装目录提供：LICENSE.electron.txt
+
+2. Chromium
+   许可证：BSD 风格的多重开源许可证
+   完整许可文本随安装目录提供：LICENSES.chromium.html
+
+3. CFPA 中文术语数据
+   来源：CFPATools/i18n-dict
+         （由 CFPAOrg/Minecraft-Mod-Language-Package 的 zh_cn 翻译整理）
+   许可证：Creative Commons Attribution-NonCommercial-ShareAlike 4.0
+           International (CC BY-NC-SA 4.0)
+   许可全文：https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode.zh-Hans
+   使用方式：仅在本机将资源类型与常见术语对齐到社区标准中文译名，
+             不用于商业用途，不包含完整语言包，也不调用在线翻译服务。
+
+4. Minecraft
+   Minecraft 及相关名称、商标归 Microsoft / Mojang Studios 所有。
+   本软件不内置、不分发 Minecraft 游戏本体文件，游戏文件全部由官方服务器
+   下载到用户本机。
+
+本软件自身代码版权归 xue Craft launcher 作者所有，项目标记为 UNLICENSED，
+公开仓库不代表授予复制、修改、再分发或商业使用许可。
