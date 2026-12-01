@@ -3,6 +3,10 @@
 /* Modrinth 资源中文翻译：
  * Modrinth 只提供英文的标题与简介，这里通过 Bing 翻译的网页接口补充中文，
  * 并做本地缓存与失败降级：翻译不可用时直接返回英文原文，不影响资源列表。
+ *
+ * 翻译前先用 CFPA 词典（CFPATools/i18n-dict）对齐标准译名：命中的术语转为
+ * 占位符，翻译后还原为词典中的固定译名，不再交给翻译接口二次翻译；
+ * 加载器、平台与常见模组名属于专有名词，整词出现时原样保留英文。
  */
 
 const fs = require('node:fs');
@@ -21,6 +25,40 @@ const CACHE_LIMIT = 2000;
 const TOKEN_SAFETY = 60 * 1000;
 const FAILURE_COOLDOWN = 60 * 1000;
 const LIMIT_COOLDOWN = 10 * 60 * 1000;
+
+// 专有名词：整段命中时保留英文，不参与翻译
+const PROTECT_WORDS = new Set([
+  'minecraft',
+  'mojang',
+  'fabric',
+  'forge',
+  'neoforge',
+  'quilt',
+  'modrinth',
+  'curseforge',
+  'optifine',
+  'sodium',
+  'iris',
+  'lithium',
+  'create',
+  'jade',
+  'quark',
+  'jei',
+  'rei',
+  'emi',
+  'ae2',
+  'mod menu',
+  'cloth config',
+  'architectury',
+  'geckolib',
+  'kotlin',
+  'patchouli',
+  'wthit',
+  'ferritecore',
+  'plus',
+]);
+
+let termMatcher = null;
 
 let auth = null;
 let authPromise = null;
@@ -71,12 +109,37 @@ function remember(source, translated) {
   scheduleSave();
 }
 
+/** 载入 CFPA 词典（英文原文 → 标准译名） */
+function termDict() {
+  if (termMatcher) return termMatcher;
+  const dict = require('./cfpa-dict.json');
+  const map = new Map();
+  for (const [en, zh] of Object.entries(dict)) map.set(en, zh);
+  termMatcher = { map };
+  return termMatcher;
+}
+
+/** 整段文本就是词典词条时，直接返回标准译名，不再交给翻译接口 */
+function directTerm(text) {
+  const source = String(text || '')
+    .trim()
+    .replace(/^[\s"'“”‘’([【]+|[\s"'“”‘’)\]】!?.,:;]+$/g, '');
+  if (!source || source.length > 60) return '';
+  const lower = source.toLowerCase();
+  // 专有名词原样保留，避免词典里的普通词义（forge=锻造）误伤
+  if (PROTECT_WORDS.has(lower)) return source;
+  const dict = termDict().map;
+  const hit = dict.get(source) || dict.get(lower);
+  return hit && hit !== source ? hit : '';
+}
+
 /** 统一术语：Bing 常把 modpack / shader 直译成“模组包”“着色器” */
 function normalizeZh(text) {
   return String(text || '')
     .replace(/模组包/g, '整合包')
     .replace(/着色器包/g, '光影包')
     .replace(/着色器/g, '光影')
+    .replace(/生物群落/g, '生物群系')
     .trim();
 }
 
@@ -236,6 +299,12 @@ function translate(text) {
   loadCache();
   const cached = cache.get(source);
   if (cached) return Promise.resolve(cached);
+  // 词典里有精确词条时直接输出标准译名，不调用翻译接口
+  const direct = directTerm(source);
+  if (direct) {
+    remember(source, direct);
+    return Promise.resolve(direct);
+  }
   if (Date.now() < cooldownUntil) return Promise.resolve(source);
   if (inflight.has(source)) return inflight.get(source);
   const task = doTranslate(source).finally(() => inflight.delete(source));

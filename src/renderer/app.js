@@ -641,15 +641,17 @@ async function searchModrinth(reset = false) {
 
 /** 把未收录资源的标题与简介自动翻译成中文；失败时保留英文原文 */
 async function translateModrinthHits(hits, seq) {
+  // 标题是模组名等专有名词，保留英文；只把简介翻译成中文
   const targets = (hits || []).filter(
-    (hit) => !window.XueCraftZh.knownFor(hit.slug, hit.title, hit.type)
+    (hit) =>
+      String(hit.description || '').trim() &&
+      !window.XueCraftZh.knownFor(hit.slug, hit.title, hit.type)
   );
   if (!targets.length) return;
   // 稍等片刻，避免用户连续切换类型时为已经作废的列表发起翻译
   await new Promise((resolve) => setTimeout(resolve, 300));
   if (seq !== modrinthZhSeq) return;
-  const payload = targets.map((hit) => `${hit.title}\n\n${hit.description || ''}`.trim());
-  const hasDesc = targets.map((hit) => Boolean(String(hit.description || '').trim()));
+  const payload = targets.map((hit) => String(hit.description).trim());
   let translated;
   try {
     translated = await api.translate.texts(payload);
@@ -659,46 +661,29 @@ async function translateModrinthHits(hits, seq) {
   if (seq !== modrinthZhSeq) return;
   let changed = false;
   targets.forEach((hit, index) => {
-    const text = String((translated && translated[index]) || '');
-    if (!text || text === payload[index]) return;
-    const parts = (hasDesc[index] ? text.split(/\n+/) : [text])
-      .map((part) => part.trim())
-      .filter(Boolean);
-    if (!parts.length || !parts.some((part) => /[\u4e00-\u9fff]/.test(part))) return;
-    hit.zh = { zh: parts[0], desc: parts.slice(1).join(' ') || hit.description || '' };
+    const text = String((translated && translated[index]) || '').trim();
+    if (!text || text === payload[index] || !/[\u4e00-\u9fff]/.test(text)) return;
+    hit.zh = { zh: hit.title, desc: text };
     changed = true;
   });
   if (changed) renderModrinth();
 }
 
-/** 资源详情弹窗：翻译完成后原地更新标题与简介 */
+/** 资源详情弹窗：只翻译简介，标题保留英文 */
 async function translateProjectModal(project) {
-  const payload = `${project.title}\n\n${project.description || ''}`.trim();
+  const descText = String(project.description || '').trim();
+  if (!descText) return;
   let translated;
   try {
-    translated = await api.translate.texts([payload]);
+    translated = await api.translate.texts([descText]);
   } catch {
     return;
   }
-  const text = String((translated && translated[0]) || '');
-  if (!text || text === payload || !state.modal || state.modal.projectId !== project.id) return;
-  const hasDesc = Boolean(String(project.description || '').trim());
-  const parts = (hasDesc ? text.split(/\n+/) : [text])
-    .map((part) => part.trim())
-    .filter(Boolean);
-  const titleEl = $('#mdTitle');
+  const text = String((translated && translated[0]) || '').trim();
+  if (!text || text === descText || !/[\u4e00-\u9fff]/.test(text)) return;
+  if (!state.modal || state.modal.projectId !== project.id) return;
   const descEl = $('#mdDesc');
-  if (titleEl && parts.length && /[\u4e00-\u9fff]/.test(parts[0])) {
-    titleEl.textContent = parts[0];
-    const hasEn = titleEl.parentElement && titleEl.parentElement.querySelector('.resource-en');
-    if (parts[0] !== project.title && !hasEn) {
-      const en = document.createElement('span');
-      en.className = 'resource-en';
-      en.textContent = project.title;
-      titleEl.after(en);
-    }
-  }
-  if (descEl && parts.length > 1) descEl.textContent = parts.slice(1).join(' ');
+  if (descEl) descEl.textContent = text;
 }
 
 function renderModrinth() {
