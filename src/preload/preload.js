@@ -2,7 +2,7 @@
 
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
-const invoke = (channel, payload) => ipcRenderer.invoke(channel, payload);
+const invoke = (channel, ...args) => ipcRenderer.invoke(channel, ...args);
 const EVENTS = ['progress', 'game:log', 'game:exit', 'auth:state', 'auth:error', 'auth:status'];
 
 contextBridge.exposeInMainWorld('xuecraft', {
