@@ -114,15 +114,18 @@ async function contextFromTarget(targetVersionId) {
   }
 }
 
-/** 读取本地已安装的 Mod / 光影文件名（小写），用于避免重复提示 */
+/**
+ * 读取本地已安装的 Mod / 光影文件名（小写），用于避免重复提示。
+ * 资源统一安装到版本隔离目录；关闭隔离时同时扫描共享目录，兼容旧数据。
+ */
 async function scanInstalled(targetVersionId) {
   const empty = { mods: new Set(), shaderpacks: new Set() };
-  if (!targetVersionId) return empty;
+  const id = String(targetVersionId || '');
+  if (!id || path.basename(id) !== id) return empty;
   const cfg = paths.loadConfig();
-  const gameDir = cfg.isolation
-    ? path.join(paths.dirs.versions(), targetVersionId)
-    : cfg.gameDir || paths.gameDir(targetVersionId);
-  const read = async (sub) => {
+  const dirs = [path.join(paths.dirs.versions(), id)];
+  if (!cfg.isolation && cfg.gameDir) dirs.push(cfg.gameDir);
+  const read = async (gameDir, sub) => {
     try {
       const entries = await fsp.readdir(path.join(gameDir, sub), { withFileTypes: true });
       return entries.filter((e) => e.isFile()).map((e) => e.name.toLowerCase());
@@ -130,8 +133,14 @@ async function scanInstalled(targetVersionId) {
       return [];
     }
   };
-  const [mods, shaderpacks] = await Promise.all([read('mods'), read('shaderpacks')]);
-  return { mods: new Set(mods), shaderpacks: new Set(shaderpacks) };
+  const mods = new Set();
+  const shaderpacks = new Set();
+  for (const dir of dirs) {
+    const [m, s] = await Promise.all([read(dir, 'mods'), read(dir, 'shaderpacks')]);
+    m.forEach((name) => mods.add(name));
+    s.forEach((name) => shaderpacks.add(name));
+  }
+  return { mods, shaderpacks };
 }
 
 /** 文件名匹配：优先精确匹配 Modrinth 记录的 file_name，其次用 slug 做包含匹配 */
@@ -283,6 +292,20 @@ async function resolveShaderLoaders(project, version, loader, session) {
     const sharedVersions = (version && version.game_versions ? version.game_versions : loaderVersions).filter((v) =>
       (loaderProject && loaderProject.game_versions ? loaderProject.game_versions : loaderVersions).includes(v)
     );
+    const supported = !loader || meta.engines.includes(loader);
+
+    // 与当前渲染引擎匹配的加载器版本：供「在启动器内安装」直接使用
+    let chosen = null;
+    if (loaderProject && meta.slug && supported) {
+      const engine = meta.engines.includes(loader) ? loader : meta.engines[0];
+      const all = await api.getVersions(meta.slug, {}).catch(() => []);
+      chosen = sortByDateDesc(all).find(
+        (v) =>
+          (!engine || (v.loaders || []).includes(engine)) &&
+          (!sharedVersions.length || (v.game_versions || []).some((g) => sharedVersions.includes(g)))
+      ) || null;
+    }
+
     result.push({
       key: tag,
       name: meta.name,
@@ -290,9 +313,13 @@ async function resolveShaderLoaders(project, version, loader, session) {
       slug: meta.slug,
       icon: (loaderProject && loaderProject.icon_url) || '',
       title: (loaderProject && loaderProject.title) || meta.name,
+      projectId: (loaderProject && loaderProject.id) || '',
+      versionId: chosen ? chosen.id : '',
+      versionNumber: chosen ? chosen.version_number : '',
+      installable: Boolean(loaderProject && chosen),
       engines: meta.engines,
       engineNames: meta.engines.map(engineName),
-      supported: !loader || meta.engines.includes(loader),
+      supported,
       installed: false,
       url: meta.slug ? `https://modrinth.com/mod/${meta.slug}` : meta.site,
       gameVersions: sharedVersions.length ? sharedVersions : loaderVersions,
@@ -347,6 +374,7 @@ async function resolve(payload = {}) {
     mcVersion: gameVersion,
     loader,
     loaderName: engineName(loader || 'vanilla'),
+    targetVersionId: payload.targetVersionId || '',
     project: {
       id: project.id,
       slug: project.slug,

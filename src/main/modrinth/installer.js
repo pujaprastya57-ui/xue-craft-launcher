@@ -98,11 +98,19 @@ async function installContent({
   if (!chosen) throw new Error('没有与当前版本兼容的资源版本');
 
   const project = await api.getProject(projectId).catch(() => ({ title: projectId, slug: projectId }));
-  const gameDir = paths.gameDir(targetVersionId);
+  // 资源统一安装到选中版本的隔离目录，确保不同版本的 Mod / 光影互不干扰
+  const gameDir = paths.dirs.version(targetVersionId);
+  if (!fs.existsSync(path.join(gameDir, `${targetVersionId}.json`))) {
+    throw new Error(`目标版本「${targetVersionId}」尚未安装完成，无法安装资源`);
+  }
+  if (['mod', 'shader'].includes(contentType) && targetLoader === 'vanilla') {
+    throw new Error('目标版本为原版，请先安装 Fabric / Forge / NeoForge 后再安装该资源');
+  }
   let targetDir;
   if (contentType === 'datapack') {
-    if (!world) throw new Error('请选择要安装数据包的存档');
-    targetDir = path.join(gameDir, 'saves', world, 'datapacks');
+    const worldName = String(world || '').trim();
+    if (!worldName || path.basename(worldName) !== worldName) throw new Error('请选择要安装数据包的存档');
+    targetDir = path.join(gameDir, 'saves', worldName, 'datapacks');
   } else {
     targetDir = path.join(gameDir, CONTENT_DIRS[contentType] || 'mods');
   }
@@ -155,7 +163,7 @@ async function installContent({
       total: 1,
     });
   }
-  return { installed };
+  return { installed, targetDir };
 }
 
 /** 解压整合包中的 overrides 目录到目标目录（client-overrides 优先覆盖） */

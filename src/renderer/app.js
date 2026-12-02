@@ -866,23 +866,52 @@ function renderDepNodes(nodes, level = 0) {
           ? '<span class="dep-badge danger">必需</span>'
           : '<span class="dep-badge muted-badge">可选</span>';
       const children = node.children && node.children.length ? renderDepNodes(node.children, level + 1) : '';
+      const zh = window.XueCraftZh.knownFor(node.slug, node.title, node.projectType || 'mod');
+      const title = zh ? zh.zh : node.title;
+      const enTitle = zh && zh.zh !== node.title ? `<span class="resource-en">${esc(node.title)}</span>` : '';
+      const action = node.installed
+        ? ''
+        : node.versionId
+          ? `<button class="ghost-btn slim" data-dep-project="${esc(node.projectId)}" data-dep-version="${esc(node.versionId)}">在启动器安装</button>`
+          : '<span class="dep-meta">无兼容版本</span>';
       return `
       <div class="${classes.filter(Boolean).join(' ')}" style="margin-left:${Math.min(level, 5) * 18}px">
         <div class="dep-icon">${node.icon ? `<img src="${esc(node.icon)}" alt="" loading="lazy" />` : '✦'}</div>
         <div class="dep-main">
-          <div class="dep-title"><strong>${esc(node.title)}</strong>${badge}</div>
+          <div class="dep-title"><strong>${esc(title)}</strong>${enTitle}${badge}</div>
           <span class="dep-meta">${esc(node.versionNumber || '未找到兼容版本')} · ${esc(depLoaderText(node.loaders))}</span>
         </div>
-        <button class="ghost-btn slim" data-dep-url="${esc(node.url)}">打开下载页</button>
+        ${action}
       </div>${children}`;
     })
     .join('');
 }
 
-/** 为弹窗中的「打开下载页」按钮绑定外部浏览器跳转 */
-function bindDependencyLinks() {
-  $$('#modalRoot [data-dep-url]').forEach((btn) => {
-    btn.addEventListener('click', () => api.openExternal(btn.dataset.depUrl).catch(() => {}));
+/** 前置依赖弹窗内直接安装，不跳转浏览器 */
+function bindDependencyInstalls(query, refresh) {
+  $$('#modalRoot [data-dep-project]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (btn.disabled) return;
+      const oldText = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = '安装中…';
+      try {
+        await api.modrinth.install({
+          projectId: btn.dataset.depProject,
+          versionId: btn.dataset.depVersion,
+          contentType: 'mod',
+          targetVersionId: query.targetVersionId,
+          loader: query.loader || '',
+          installDependencies: true,
+        });
+        toast('前置 Mod 已安装', 'success', 2400);
+        await refresh();
+      } catch (err) {
+        toast(`前置安装失败：${friendlyError(err)}`, 'error', 6000);
+        btn.disabled = false;
+        btn.textContent = oldText;
+      }
+    });
   });
 }
 
@@ -943,10 +972,12 @@ function showModDependencyGate(payload, data, query) {
       const optional = d.optional || [];
       const missing = d.missingRequired || 0;
       const noDeps = !required.length && !optional.length;
+      const zh = window.XueCraftZh.knownFor(d.project.slug, d.project.title, d.project.type || 'mod');
+      const projectTitle = zh ? zh.zh : d.project.title;
       const banner = noDeps
         ? '<div class="dep-ok">未发现前置依赖，可以直接安装。</div>'
         : missing > 0
-          ? `<div class="dep-warning">缺少 ${missing} 个必需前置，不安装会导致游戏崩溃或无法启动。请先打开下列页面下载安装。</div>`
+          ? `<div class="dep-warning">缺少 ${missing} 个必需前置，不安装会导致游戏崩溃或无法启动。可直接在下方点击「在启动器安装」，或继续安装时自动补齐。</div>`
           : required.length
             ? '<div class="dep-ok">必需前置已全部安装，可以继续。</div>'
             : '<div class="dep-ok">没有必需前置，以下为可选前置，可按需安装。</div>';
@@ -956,7 +987,7 @@ function showModDependencyGate(payload, data, query) {
           <div class="modal-head">
             <div class="resource-icon">${d.project.icon ? `<img src="${esc(d.project.icon)}" alt="" loading="lazy" />` : '✦'}</div>
             <div style="flex:1">
-              <h3>${esc(d.project.title)} · 前置依赖</h3>
+              <h3>${esc(projectTitle)} · 前置依赖</h3>
               <p>安装目标：Minecraft ${esc(d.mcVersion || '未指定')} · ${esc(d.loaderName || '原版')}</p>
             </div>
             <button class="icon-btn" id="depClose">×</button>
@@ -979,7 +1010,7 @@ function showModDependencyGate(payload, data, query) {
               : ''
           }
           ${d.incompatibleCount ? `<div class="hint">另有 ${d.incompatibleCount} 个前置与当前游戏版本 / 加载器不兼容，已隐藏。</div>` : ''}
-          <div class="hint" style="margin-top:10px">安装完前置后，回到这里点击「重新检测已安装」；全部就绪后再继续安装目标 Mod。</div>
+          <div class="hint" style="margin-top:10px">安装完前置后会自动重新检测；全部就绪后再继续安装目标 Mod。</div>
           <div class="modal-actions">
             <button class="ghost-btn" id="depCancel">取消</button>
             <button class="ghost-btn danger" id="depSkip">跳过前置，仅安装目标 Mod</button>
@@ -989,7 +1020,16 @@ function showModDependencyGate(payload, data, query) {
           </div>
         </div>`);
 
-      bindDependencyLinks();
+      const reload = async () => {
+        const fresh = await api.modrinth.dependencies(query).catch(() => null);
+        if (fresh && fresh.ok) {
+          latest = fresh;
+          render();
+        } else {
+          toast('无法重新读取依赖信息，请自行确认前置是否已安装', 'error', 5000);
+        }
+      };
+      bindDependencyInstalls(query, reload);
       $('#depClose').addEventListener('click', () => finish({ proceed: false }));
       $('#depCancel').addEventListener('click', () => finish({ proceed: false }));
       $('#depContinue').addEventListener('click', () => finish({ proceed: true, installDependencies: true }));
@@ -1000,15 +1040,9 @@ function showModDependencyGate(payload, data, query) {
         refresh.addEventListener('click', async () => {
           refresh.disabled = true;
           refresh.textContent = '检测中…';
-          const fresh = await api.modrinth.dependencies(query).catch(() => null);
-          if (fresh && fresh.ok) {
-            latest = fresh;
-            render();
-          } else {
-            toast('无法重新读取依赖信息，请自行确认前置是否已安装', 'error', 5000);
-            refresh.disabled = false;
-            refresh.textContent = '重新检测已安装';
-          }
+          await reload();
+          refresh.disabled = false;
+          refresh.textContent = '重新检测已安装';
         });
       }
     };
@@ -1017,26 +1051,37 @@ function showModDependencyGate(payload, data, query) {
   });
 }
 
-/** 光影加载器弹窗：识别 Iris / Oculus / OptiFine 等，标注渲染引擎与兼容版本 */
-function showShaderGate(data) {
+/** 光影加载器弹窗：识别 Iris / Oculus / OptiFine 等，可直接在启动器内安装 */
+function showShaderGate(data, query) {
   return new Promise((resolve) => {
-    const all = data.shaderLoaders || [];
-    const loaders = all.filter((item) => item.role === 'loader');
-    const renderers = all.filter((item) => item.role !== 'loader');
-    const known = loaders.length > 0;
-    const supported = loaders.filter((item) => item.supported);
-    const primary = supported[0] || loaders[0] || null;
-    const mismatch = known && !supported.length;
+    let latest = data;
 
-    const itemHtml = (item) => {
-      const compat = item.supported
-        ? '<span class="dep-badge ok">兼容当前版本</span>'
-        : '<span class="dep-badge danger">与当前版本不匹配</span>';
-      const installed = item.installed
-        ? '<span class="dep-badge ok">已安装</span>'
-        : '<span class="dep-badge muted-badge">未安装</span>';
-      const versions = (item.gameVersions || []).slice(0, 8).join(', ');
-      return `
+    const render = () => {
+      const all = latest.shaderLoaders || [];
+      const loaders = all.filter((item) => item.role === 'loader');
+      const renderers = all.filter((item) => item.role !== 'loader');
+      const known = loaders.length > 0;
+      const supported = loaders.filter((item) => item.supported);
+      const primary =
+        supported.find((item) => !item.installed) || supported[0] || loaders[0] || null;
+      const mismatch = known && !supported.length;
+      const zh = latest.project ? window.XueCraftZh.knownFor(latest.project.slug, latest.project.title, 'shader') : null;
+      const projectTitle = zh ? zh.zh : latest.project.title;
+
+      const itemHtml = (item) => {
+        const compat = item.supported
+          ? '<span class="dep-badge ok">兼容当前版本</span>'
+          : '<span class="dep-badge danger">与当前版本不匹配</span>';
+        const installed = item.installed
+          ? '<span class="dep-badge ok">已安装</span>'
+          : '<span class="dep-badge muted-badge">未安装</span>';
+        const versions = (item.gameVersions || []).slice(0, 8).join(', ');
+        const action = item.installed
+          ? ''
+          : item.installable
+            ? `<button class="ghost-btn slim" data-shader-install="${esc(item.key)}">在启动器安装</button>`
+            : '<span class="dep-meta">需手动安装</span>';
+        return `
         <div class="dep-item ${item.supported ? '' : 'required'}">
           <div class="dep-icon">${item.icon ? `<img src="${esc(item.icon)}" alt="" loading="lazy" />` : '✦'}</div>
           <div class="dep-main">
@@ -1045,23 +1090,23 @@ function showShaderGate(data) {
               versions ? ` · 兼容版本：${esc(versions)}` : ''
             }</span>
           </div>
-          <button class="ghost-btn slim" data-dep-url="${esc(item.url)}">打开下载页</button>
+          ${action}
         </div>`;
-    };
+      };
 
-    openModal(`
+      openModal(`
       <div class="modal">
         <div class="modal-head">
-          <div class="resource-icon">${data.project.icon ? `<img src="${esc(data.project.icon)}" alt="" loading="lazy" />` : '✦'}</div>
+          <div class="resource-icon">${latest.project.icon ? `<img src="${esc(latest.project.icon)}" alt="" loading="lazy" />` : '✦'}</div>
           <div style="flex:1">
-            <h3>${esc(data.project.title)} · 光影加载器</h3>
+            <h3>${esc(projectTitle)} · 光影加载器</h3>
             <p>该光影需要先安装对应光影加载器，否则游戏中无法启用光影。</p>
           </div>
           <button class="icon-btn" id="shClose">×</button>
         </div>
         ${
           mismatch
-            ? `<div class="dep-warning">当前版本使用 ${esc(data.loaderName)}，与该光影要求的加载器不匹配。请改用上表标注「兼容当前版本」的加载器，或切换到对应渲染引擎的游戏版本后再安装。</div>`
+            ? `<div class="dep-warning">当前版本使用 ${esc(latest.loaderName)}，与该光影要求的加载器不匹配。请改用上表标注「兼容当前版本」的加载器，或切换到对应渲染引擎的游戏版本后再安装。</div>`
             : ''
         }
         ${
@@ -1078,30 +1123,78 @@ function showShaderGate(data) {
                 .join('')}</div></div>`
             : ''
         }
-        <div class="hint">先打开加载器下载页安装并重启游戏，再回到这里继续安装光影；光影文件会放入 shaderpacks 文件夹。</div>
+        <div class="hint">可直接在启动器内安装兼容的光影加载器，无需打开浏览器；光影文件会放入当前版本的 shaderpacks 文件夹。</div>
         <div class="modal-actions">
           <button class="ghost-btn" id="shCancel">取消</button>
           ${
-            primary
-              ? `<button class="ghost-btn" id="shOpen">打开 ${esc(primary.name)} 下载页</button>`
+            primary && !primary.installed && primary.installable
+              ? `<button class="ghost-btn" id="shInstall">在启动器安装 ${esc(primary.name)}</button>`
               : ''
           }
-          <button class="primary-btn" id="shContinue">我已安装，继续安装光影</button>
+          <button class="primary-btn" id="shContinue">${
+            primary && primary.installed ? '继续安装光影' : '我已安装，继续安装光影'
+          }</button>
         </div>
       </div>`);
 
-    bindDependencyLinks();
-    const finish = (result) => {
-      closeModal();
-      resolve(result);
+      const finish = (result) => {
+        closeModal();
+        resolve(result);
+      };
+
+      const reload = async () => {
+        const fresh = await api.modrinth.dependencies(query).catch(() => null);
+        if (fresh && fresh.ok && fresh.kind === 'shader') {
+          latest = fresh;
+          render();
+        } else {
+          toast('无法重新读取光影加载器信息，请稍后重试', 'error', 5000);
+        }
+      };
+
+      const installLoader = async (item, button) => {
+        if (!item || !item.installable || (button && button.disabled)) return;
+        const oldText = button ? button.textContent : '';
+        if (button) {
+          button.disabled = true;
+          button.textContent = '安装中…';
+        }
+        try {
+          await api.modrinth.install({
+            projectId: item.projectId,
+            versionId: item.versionId,
+            contentType: 'mod',
+            targetVersionId: query.targetVersionId,
+            loader: query.loader || '',
+            installDependencies: true,
+          });
+          toast(`${item.name} 已安装`, 'success', 2600);
+          await reload();
+        } catch (err) {
+          toast(`光影加载器安装失败：${friendlyError(err)}`, 'error', 6000);
+          if (button) {
+            button.disabled = false;
+            button.textContent = oldText;
+          }
+        }
+      };
+
+      $$('#modalRoot [data-shader-install]').forEach((button) => {
+        button.addEventListener('click', () => {
+          const item = all.find((entry) => entry.key === button.dataset.shaderInstall);
+          installLoader(item, button);
+        });
+      });
+      $('#shClose').addEventListener('click', () => finish({ proceed: false }));
+      $('#shCancel').addEventListener('click', () => finish({ proceed: false }));
+      $('#shContinue').addEventListener('click', () => finish({ proceed: true, installDependencies: true }));
+      const installBtn = $('#shInstall');
+      if (installBtn && primary) {
+        installBtn.addEventListener('click', () => installLoader(primary, installBtn));
+      }
     };
-    $('#shClose').addEventListener('click', () => finish({ proceed: false }));
-    $('#shCancel').addEventListener('click', () => finish({ proceed: false }));
-    $('#shContinue').addEventListener('click', () => finish({ proceed: true, installDependencies: true }));
-    const openBtn = $('#shOpen');
-    if (openBtn && primary) {
-      openBtn.addEventListener('click', () => api.openExternal(primary.url).catch(() => {}));
-    }
+
+    render();
   });
 }
 
@@ -1159,7 +1252,7 @@ async function runDependencyGate(payload, type) {
     }
   }
 
-  if (type === 'shader') return showShaderGate(data);
+  if (type === 'shader') return showShaderGate(data, query);
   return showModDependencyGate(payload, data, query);
 }
 
@@ -1177,10 +1270,16 @@ async function installFromModal() {
       return;
     }
     payload.targetVersionId = target;
-    if (type === 'mod') {
+    if (type === 'mod' || type === 'shader') {
       const info = state.versions.find((v) => v.id === target);
       if (!info || info.loader === 'vanilla' || !info.loader) {
-        toast('该版本为原版，安装 Mod 前请先安装 Fabric/Forge/NeoForge', 'error', 5000);
+        toast(
+          type === 'mod'
+            ? '该版本为原版，安装 Mod 前请先安装 Fabric/Forge/NeoForge'
+            : '该版本为原版，安装光影前请先安装 Fabric/Forge/NeoForge 与对应光影加载器',
+          'error',
+          5000
+        );
         return;
       }
       payload.loader = info.loader;
@@ -1212,6 +1311,12 @@ async function installFromModal() {
   try {
     const result = await api.modrinth.install(payload);
     toast(type === 'modpack' ? '整合包安装完成' : '资源安装完成', 'success');
+    if (result && result.isolationEnabled) {
+      state.config.isolation = true;
+      const isolationInfo = $('#isolationInfo');
+      if (isolationInfo) isolationInfo.textContent = '已开启';
+      toast('已自动开启版本隔离，资源安装到当前版本目录', 'info', 4200);
+    }
     closeModal();
     await refreshVersions();
     if (type === 'modpack' && result && result.versionId) {

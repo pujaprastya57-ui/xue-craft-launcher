@@ -289,7 +289,19 @@ function registerIpc(getWindow) {
         if (payload.contentType === 'modpack') {
           return await modrinthInstaller.installModpack({ projectId: payload.projectId, versionId: payload.versionId, report });
         }
-        return await modrinthInstaller.installContent({ ...payload, report });
+        // 资源安装必须落到选中版本的隔离目录；隔离关闭时自动开启，避免装进共享目录
+        const targetVersionId = assertVersionId(payload.targetVersionId);
+        let isolationEnabled = false;
+        if (!paths.loadConfig().isolation) {
+          paths.saveConfig({ isolation: true });
+          isolationEnabled = true;
+        }
+        const result = await modrinthInstaller.installContent({
+          ...payload,
+          targetVersionId,
+          report,
+        });
+        return { ...result, isolationEnabled };
       } catch (err) {
         // 改动点：失败时也结束进度，避免任务栏与进度卡停在 100%
         report({ phase: 'done', message: '安装失败', completed: 1, total: 1 });
