@@ -1,20 +1,22 @@
 # xue Craft launcher
 
-当前最新版本：v1.6.14
+当前最新版本：v1.6.15
 
-> v1.6.2 及更早版本无法在线升级，请下载 v1.6.14 安装版覆盖安装一次；账号、存档与设置会自动保留。
+> v1.6.2 及更早版本无法在线升级，请下载 v1.6.15 安装版覆盖安装一次；账号、存档与设置会自动保留。
 
-基于 Electron 的第三方非官方 Minecraft Windows 启动器，提供微软正版账号登录、游戏版本管理、加载器安装、Modrinth 资源检索与整合包更新等功能。
+基于 Electron 的第三方非官方 Minecraft Windows 启动器，提供微软正版账号登录、游戏版本管理、加载器安装、Modrinth 与 CurseForge 资源检索与整合包更新等功能。
 
-[下载最新发行版](https://github.com/pujaprastya57-ui/xue-craft-launcher/releases/latest) · [v1.6.14 发布说明](https://github.com/pujaprastya57-ui/xue-craft-launcher/releases/tag/v1.6.14) · [☕ 爱发电支持](https://ifdian.net/a/nxueingnb)
+[下载最新发行版](https://github.com/pujaprastya57-ui/xue-craft-launcher/releases/latest) · [v1.6.15 发布说明](https://github.com/pujaprastya57-ui/xue-craft-launcher/releases/tag/v1.6.15) · [☕ 爱发电支持](https://ifdian.net/a/nxueingnb)
 
 ## 功能
 
 - 微软正版账号登录、账号切换与皮肤头像显示
 - Minecraft 原版全版本下载、版本隔离与 Java 环境管理
 - Fabric、Forge、NeoForge 加载器安装
-- Modrinth Mod、整合包、资源包、光影与数据包检索，支持中文检索词；常见资源显示社区通用中文名称与中文简介，未收录资源保留英文原文，不调用在线翻译服务
-- 下载 Mod / 光影前自动解析 Modrinth 前置依赖与光影加载器，可直接在资源中心内安装，无需打开浏览器；资源统一写入当前选中版本的隔离目录
+- Modrinth 与 CurseForge 双资源源检索，可单独搜索或同时并行检索并合并展示；两个来源 ID、缓存与哈希校验完全独立，不跨平台映射
+- Mod / 整合包 / 资源包 / 光影 / 数据包检索，支持中文检索词；常见资源显示社区通用中文名称与中文简介，未收录资源保留英文原文，不调用在线翻译服务
+- 下载 Mod / 光影前自动解析前置依赖与光影加载器；CurseForge 依赖区分 Required / Optional / Embedded / Tool，只跳转 CurseForge 页面，不在后台静默下载前置
+- 资源统一写入当前选中版本的隔离目录，Mod、光影、资源包、数据包均可在资源中心内直接安装，无需打开浏览器
 - 首页可直接打开当前版本的 mods、shaderpacks、resourcepacks 文件夹
 - 拖入 `.mrpack` 整合包原地更新，保留存档、日志等用户数据
 - 官方源 5 秒无响应自动切换 BMCLAPI 镜像，已校验文件自动跳过
@@ -26,13 +28,15 @@
 
 ## 下载与使用
 
-- 安装版：`xueCraft-Setup-1.6.14.exe`，默认安装到 `<盘符>:\xclcore\xue Craft launcher`，数据在 `<盘符>:\xclcore\xueCraft`。
-- 便携版：`xueCraft-1.6.14-portable.exe`，数据保存在 exe 同级的 `xueCraft` 文件夹。
+- 安装版：`xueCraft-Setup-1.6.15.exe`，默认安装到 `<盘符>:\xclcore\xue Craft launcher`，数据在 `<盘符>:\xclcore\xueCraft`。
+- 便携版：`xueCraft-1.6.15-portable.exe`，数据保存在 exe 同级的 `xueCraft` 文件夹。
 - 覆盖安装与在线更新只替换程序文件，`minecraft` 与 `login` 数据全程保留；旧版数据首次启动时自动迁移。
 
 ### 在线更新
 
 「设置 → 启动器更新」可手动检测，默认启动时自动检测。更新包只包含 `app.asar`（约 0.2 MB），不会修改游戏与登录数据。在线更新失败时可从官网下载增量更新包，在「设置 → 启动器更新 → 导入更新包」中导入。便携版请下载完整安装包。
+
+CurseForge 资源需要在「设置 → CurseForge API Key」填写自己的 Key（申请地址：`https://console.curseforge.com/` → API Keys），也可通过环境变量 `CURSEFORGE_API_KEY` 提供。
 
 ## 本地开发
 

@@ -57,6 +57,17 @@ contextBridge.exposeInMainWorld('xuecraft', {
     installPackFile: (filePath) => invoke('modrinth:installPackFile', filePath),
   },
 
+  // CurseForge 与 Modrinth 独立，参数与返回结构互不复用 ID
+  curseforge: {
+    status: () => invoke('curseforge:status'),
+    test: () => invoke('curseforge:test'),
+    search: (options) => invoke('curseforge:search', options),
+    project: (id) => invoke('curseforge:project', id),
+    versions: (payload) => invoke('curseforge:versions', payload),
+    dependencies: (payload) => invoke('curseforge:dependencies', payload),
+    install: (payload) => invoke('curseforge:install', payload),
+  },
+
   // 资源名称与简介的英文 → 中文翻译
   translate: {
     texts: (texts) => invoke('translate:texts', texts),

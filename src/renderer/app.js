@@ -26,12 +26,19 @@ const state = {
     gameVersion: '',
     loader: '',
     sort: 'relevance',
-    offset: 0,
+    // 两个来源互相独立：各自维护分页、总数与错误，命中结果按来源池轮询混排
+    sources: { modrinth: true, curseforge: false },
+    pools: { modrinth: [], curseforge: [] },
+    offsets: { modrinth: 0, curseforge: 0 },
+    totals: { modrinth: 0, curseforge: 0 },
+    errors: { modrinth: '', curseforge: '' },
     hits: [],
     total: 0,
+    offset: 0,
     loading: false,
   },
-  modal: { projectId: '', project: null, versions: [], selectedVersionId: '' },
+  cfStatus: { configured: false, source: '' },
+  modal: { source: 'modrinth', projectId: '', project: null, versions: [], selectedVersionId: '' },
 };
 
 const VIEW_META = {
@@ -258,6 +265,12 @@ async function init() {
     renderAll();
     await loadManifest('release');
     loadModrinthVersionFilter();
+    try {
+      state.cfStatus = await api.curseforge.status();
+    } catch {
+      state.cfStatus = { configured: false, source: '' };
+    }
+    renderSourceStatus();
     searchModrinth(true);
     if (state.config.autoCheckUpdate !== false) {
       setTimeout(() => checkLauncherUpdate({ silent: true }), 1500);
@@ -603,46 +616,132 @@ function loadModrinthVersionFilter() {
     releases.map((v) => `<option value="${esc(v.id)}">${esc(v.id)}</option>`).join('');
 }
 
+/** 当前勾选的资源来源（固定顺序，保证混排结果稳定） */
+function selectedSources() {
+  return ['modrinth', 'curseforge'].filter((source) => state.modrinth.sources[source]);
+}
+
+/** 把两个来源各自的命中池按顺序交叉混排，避免某一平台整体压在后面 */
+function mergeSourcePools() {
+  const m = state.modrinth;
+  const pools = selectedSources().map((source) => m.pools[source] || []);
+  const mixed = [];
+  const max = pools.reduce((count, pool) => Math.max(count, pool.length), 0);
+  for (let i = 0; i < max; i++) {
+    for (const pool of pools) {
+      if (pool[i]) mixed.push(pool[i]);
+    }
+  }
+  return mixed;
+}
+
+/** 资源来源区的常驻提示：根据 CurseForge Key 是否已配置给出不同说明 */
+function renderSourceStatus() {
+  const hint = $('#sourceHint');
+  if (!hint) return;
+  hint.textContent = state.cfStatus && state.cfStatus.configured
+    ? '两个来源独立检索，可同时勾选并行搜索；CurseForge API Key 已配置。'
+    : '两个来源独立检索，可同时勾选并行搜索；CurseForge 需要先在设置中填写 API Key。';
+}
+
+function refreshSourceHint(zh) {
+  const hint = $('#modrinthHint');
+  if (!hint) return;
+  const sources = selectedSources();
+  const labels = sources.map((source) => (source === 'curseforge' ? 'CurseForge' : 'Modrinth'));
+  const zhPart = zh && zh.changed ? `已将中文关键词转换为：${zh.query}。` : '';
+  hint.textContent = `${zhPart}正在检索：${labels.join(' + ') || '未选择来源'}。常见资源显示社区通用中文名称与中文简介，未收录的保留作者英文原文。`;
+}
+
 async function searchModrinth(reset = false) {
   const m = state.modrinth;
   if (m.loading) return;
+  const sources = selectedSources();
+  if (!sources.length) {
+    toast('请至少勾选一个资源来源', 'error');
+    return;
+  }
   if (reset) {
-    m.offset = 0;
+    m.pools = { modrinth: [], curseforge: [] };
+    m.offsets = { modrinth: 0, curseforge: 0 };
+    m.totals = { modrinth: 0, curseforge: 0 };
+    m.errors = { modrinth: '', curseforge: '' };
     m.hits = [];
     modrinthZhSeq += 1;
   }
   const seq = modrinthZhSeq;
   m.loading = true;
   $('#btnModrinthSearch').disabled = true;
-  if (!m.hits.length) $('#modrinthResults').innerHTML = '<div class="empty">正在搜索 Modrinth…</div>';
+  if (!m.hits.length) {
+    const text =
+      sources.length === 2
+        ? '正在并行搜索 Modrinth 与 CurseForge…'
+        : sources[0] === 'curseforge'
+          ? '正在搜索 CurseForge…'
+          : '正在搜索 Modrinth…';
+    $('#modrinthResults').innerHTML = `<div class="empty">${text}</div>`;
+  }
   const zh = window.XueCraftZh.translateQuery(m.query);
-  const hint = $('#modrinthHint');
-  if (hint) {
-    hint.textContent = zh.changed
-      ? `已将中文关键词转换为：${zh.query}`
-      : '支持中文搜索，会自动转换为 Modrinth 英文检索词；常见资源显示社区通用中文名称与中文简介，未收录的资源保留作者英文原文。';
+  refreshSourceHint(zh);
+
+  // 两个来源并行检索，任一来源失败不影响另一来源展示
+  const tasks = sources.map(async (source) => {
+    try {
+      if (source === 'modrinth') {
+        const data = await api.modrinth.search({
+          query: zh.query,
+          type: m.type,
+          gameVersion: m.gameVersion,
+          loader: m.loader,
+          offset: m.offsets.modrinth,
+          limit: 20,
+          sort: m.sort,
+        });
+        return {
+          source,
+          hits: (data.hits || []).map((hit) => ({ ...hit, source })),
+          total: data.total || 0,
+        };
+      }
+      const data = await api.curseforge.search({
+        query: zh.query,
+        type: m.type,
+        gameVersion: m.gameVersion,
+        // 只有 Mod / 整合包按加载器过滤；光影、资源包、数据包没有 Forge / Fabric 标签
+        loader: ['mod', 'modpack'].includes(m.type) ? m.loader : '',
+        offset: m.offsets.curseforge,
+        limit: 20,
+        sort: m.sort,
+      });
+      return {
+        source,
+        hits: (data.hits || []).map((hit) => ({ ...hit, source })),
+        total: data.total || 0,
+      };
+    } catch (err) {
+      return { source, error: friendlyError(err) };
+    }
+  });
+
+  const results = await Promise.all(tasks);
+  for (const result of results) {
+    if (result.error) {
+      m.errors[result.source] = result.error;
+      continue;
+    }
+    m.errors[result.source] = '';
+    m.pools[result.source] = (m.pools[result.source] || []).concat(result.hits);
+    m.offsets[result.source] += result.hits.length;
+    m.totals[result.source] = result.total;
   }
-  try {
-    const data = await api.modrinth.search({
-      query: zh.query,
-      type: m.type,
-      gameVersion: m.gameVersion,
-      loader: m.loader,
-      offset: m.offset,
-      limit: 20,
-      sort: m.sort,
-    });
-    m.total = data.total;
-    m.hits = reset ? data.hits : m.hits.concat(data.hits);
-    m.offset += data.hits.length;
-    renderModrinth();
-    translateModrinthHits(data.hits, seq).catch(() => {});
-  } catch (err) {
-    $('#modrinthResults').innerHTML = `<div class="empty">搜索失败：${esc(friendlyError(err))}</div>`;
-  } finally {
-    m.loading = false;
-    $('#btnModrinthSearch').disabled = false;
-  }
+  m.hits = mergeSourcePools();
+  m.total = sources.reduce((sum, source) => sum + (m.totals[source] || 0), 0);
+  m.offset = m.hits.length;
+  renderModrinth();
+  const newHits = results.flatMap((result) => result.hits || []).filter((hit) => !hit.zh);
+  translateModrinthHits(newHits, seq).catch(() => {});
+  m.loading = false;
+  $('#btnModrinthSearch').disabled = false;
 }
 
 /** 把未收录资源的标题与简介自动翻译成中文；失败时保留英文原文 */
@@ -695,24 +794,46 @@ async function translateProjectModal(project) {
 function renderModrinth() {
   const m = state.modrinth;
   const list = $('#modrinthResults');
+  const errorBox = $('#modrinthSourceErrors');
+  if (errorBox) {
+    const rows = ['modrinth', 'curseforge']
+      .filter((source) => m.sources[source] && m.errors[source])
+      .map(
+        (source) => `
+        <div class="source-error">
+          <span class="tag">${source === 'curseforge' ? 'CurseForge' : 'Modrinth'}</span>
+          <span>${esc(m.errors[source])}</span>
+          <button class="ghost-btn slim" data-retry-source="${source}">重试</button>
+        </div>`
+      );
+    errorBox.innerHTML = rows.join('');
+  }
   if (!m.hits.length) {
     const chineseQuery = /[\u4e00-\u9fff]/.test(m.query);
-    list.innerHTML = chineseQuery
-      ? '<div class="empty">没有找到匹配资源。可尝试常见中文关键词，如「优化」「机械动力」「光影」「暮色森林」。</div>'
-      : '<div class="empty">没有找到资源，试试更换筛选条件。</div>';
+    const failed = Object.values(m.errors).some(Boolean);
+    list.innerHTML = failed
+      ? '<div class="empty">当前来源检索失败，可检查网络、筛选条件或 CurseForge API Key 后重试。</div>'
+      : chineseQuery
+        ? '<div class="empty">没有找到匹配资源。可尝试常见中文关键词，如「优化」「机械动力」「光影」「暮色森林」。</div>'
+        : '<div class="empty">没有找到资源，试试更换筛选条件。</div>';
+    $('#btnLoadMore').style.display = 'none';
     return;
   }
   list.innerHTML = m.hits
     .map((hit) => {
+      const source = hit.source === 'curseforge' ? 'curseforge' : 'modrinth';
       const zh = hit.zh || window.XueCraftZh.knownFor(hit.slug, hit.title, hit.type);
       const title = zh ? zh.zh : hit.title;
       const desc = (zh && zh.desc) || hit.description || '';
       const enTitle = zh && zh.zh !== hit.title ? `<span class="resource-en">${esc(hit.title)}</span>` : '';
+      const sourceTag = `<span class="source-tag ${source}">${source === 'curseforge' ? 'CurseForge' : 'Modrinth'}</span>`;
+      // CurseForge 详情接口按数字 ID 查询，Modrinth 继续沿用 slug / ID
+      const projectKey = source === 'curseforge' ? hit.id : hit.slug || hit.id;
       return `
-      <div class="resource-card" data-project="${esc(hit.slug || hit.id)}">
+      <div class="resource-card" data-project="${esc(projectKey)}" data-source="${source}">
         <div class="resource-icon">${hit.icon ? `<img src="${esc(hit.icon)}" alt="" loading="lazy" />` : '✦'}</div>
         <div class="resource-body">
-          <strong>${esc(title)}</strong>${enTitle}
+          <div class="resource-title-line"><strong>${esc(title)}</strong>${enTitle}${sourceTag}</div>
           <p>${esc(desc)}</p>
           <div class="resource-stats">
             <span>↓ ${Number(hit.downloads || 0).toLocaleString('en-US')}</span>
@@ -723,31 +844,44 @@ function renderModrinth() {
       </div>`;
     })
     .join('');
-  $('#btnLoadMore').style.display = m.hits.length < m.total ? '' : 'none';
+  const canLoadMore = selectedSources().some(
+    (source) => (m.pools[source] || []).length < (m.totals[source] || 0)
+  );
+  $('#btnLoadMore').style.display = canLoadMore ? '' : 'none';
 }
 
-async function openProjectModal(projectId) {
+async function openProjectModal(projectId, source = 'modrinth') {
+  const isCf = source === 'curseforge';
   try {
-    const project = await api.modrinth.project(projectId);
+    const type = state.modrinth.type;
+    const project = isCf ? await api.curseforge.project(projectId) : await api.modrinth.project(projectId);
     const info = selectedVersionInfo();
     const gameVersion = info ? info.gameVersion : '';
     const loader = info && info.loader && info.loader !== 'loader' ? info.loader : '';
     let versions = [];
     try {
-      versions = await api.modrinth.versions({
+      const query = {
         projectId: project.id,
-        gameVersion: state.modrinth.type === 'modpack' ? '' : gameVersion,
-        loader: ['mod', 'modpack'].includes(state.modrinth.type) ? loader : '',
-      });
+        gameVersion: type === 'modpack' ? '' : gameVersion,
+        loader: ['mod', 'modpack'].includes(type) ? loader : '',
+      };
+      versions = isCf ? await api.curseforge.versions(query) : await api.modrinth.versions(query);
       if (!versions.length) {
-        versions = await api.modrinth.versions({ projectId: project.id });
+        versions = isCf
+          ? await api.curseforge.versions({ projectId: project.id })
+          : await api.modrinth.versions({ projectId: project.id });
       }
     } catch {
       versions = [];
     }
-    state.modal = { projectId: project.id, project, versions, selectedVersionId: versions[0]?.id || '' };
+    state.modal = {
+      source: isCf ? 'curseforge' : 'modrinth',
+      projectId: project.id,
+      project,
+      versions,
+      selectedVersionId: versions[0]?.id || '',
+    };
 
-    const type = state.modrinth.type;
     const needTarget = type !== 'modpack';
     const targetOptions = state.versions
       .map((v) => `<option value="${esc(v.id)}" ${v.id === state.selectedVersion ? 'selected' : ''}>${esc(v.id)}（${esc(v.gameVersion)}）</option>`)
@@ -757,6 +891,9 @@ async function openProjectModal(projectId) {
     const projectTitle = zh ? zh.zh : project.title;
     const projectDesc = (zh && zh.desc) || project.description || '';
     const enTitle = zh && zh.zh !== project.title ? `<span class="resource-en">${esc(project.title)}</span>` : '';
+    const sourceTag = isCf
+      ? '<span class="source-tag curseforge">CurseForge</span>'
+      : '<span class="source-tag modrinth">Modrinth</span>';
 
     const html = `
       <div class="modal">
@@ -767,6 +904,7 @@ async function openProjectModal(projectId) {
             <p id="mdDesc">${esc(projectDesc)}</p>
             <div class="chip-row" style="margin-top:8px">
               <span class="chip">${esc(type === 'mod' ? 'Mod' : type === 'modpack' ? '整合包' : type === 'resourcepack' ? '资源包' : type === 'shader' ? '光影' : '数据包')}</span>
+              ${sourceTag}
               <span class="chip">↓ ${Number(project.downloads || 0).toLocaleString('en-US')}</span>
               ${(project.loaders || []).slice(0, 4).map((l) => `<span class="chip">${esc(window.XueCraftZh.loaderName(l))}</span>`).join('')}
               ${(project.categories || []).slice(0, 4).map((c) => `<span class="chip">${esc(window.XueCraftZh.categoryName(c))}</span>`).join('')}
@@ -806,7 +944,11 @@ async function openProjectModal(projectId) {
           </div>
         </div>
 
-        <div class="hint" style="margin-bottom:12px">资源版权归原作者所有，安装或使用前请确认其许可协议；本启动器与 Modrinth 无隶属关系。</div>
+        <div class="hint" style="margin-bottom:12px">资源版权归原作者所有，安装或使用前请确认其许可协议；本启动器与 ${
+          isCf ? 'CurseForge' : 'Modrinth'
+        } 无隶属关系。${
+          isCf ? '若文件未开放第三方下载，安装时会提示前往 CurseForge 页面手动下载。' : ''
+        }</div>
 
         <div class="modal-actions">
           <button class="ghost-btn" data-close-modal>取消</button>
@@ -820,7 +962,7 @@ async function openProjectModal(projectId) {
       await loadWorldOptions($('#mdTarget')?.value || state.selectedVersion);
     }
   } catch (err) {
-    toast(`加载项目失败：${friendlyError(err)}`, 'error', 5000);
+    toast(`加载 ${isCf ? 'CurseForge' : 'Modrinth'} 项目失败：${friendlyError(err)}`, 'error', 5000);
   }
 }
 
@@ -916,12 +1058,12 @@ function bindDependencyInstalls(query, refresh) {
 }
 
 /** 依赖接口不可用时的降级弹窗：提示自行注意前置，不阻塞安装 */
-function showDependencyFailure(message) {
+function showDependencyFailure(message, sourceName = 'Modrinth') {
   return new Promise((resolve) => {
     openModal(`
       <div class="modal">
         <div class="modal-head">
-          <div style="flex:1"><h3>无法读取依赖信息</h3><p>${esc(message || 'Modrinth 接口暂时不可用')}</p></div>
+          <div style="flex:1"><h3>无法读取依赖信息</h3><p>${esc(message || `${sourceName} 接口暂时不可用`)}</p></div>
         </div>
         <div class="dep-warning">请自行注意前置 Mod：缺少前置可能导致游戏崩溃或无法启动。现在仍可继续安装目标资源。</div>
         <div class="modal-actions">
@@ -1052,7 +1194,10 @@ function showModDependencyGate(payload, data, query) {
 }
 
 /** 光影加载器弹窗：识别 Iris / Oculus / OptiFine 等，可直接在启动器内安装 */
-function showShaderGate(data, query) {
+function showShaderGate(data, query, bridge = {}) {
+  // 默认走 Modrinth；CurseForge 传入自己的依赖刷新与安装函数，保持两套来源完全独立
+  const fetchDeps = bridge.reload || (() => api.modrinth.dependencies(query));
+  const runInstall = bridge.install || ((payload) => api.modrinth.install(payload));
   return new Promise((resolve) => {
     let latest = data;
 
@@ -1086,7 +1231,7 @@ function showShaderGate(data, query) {
           ? ''
           : item.installable
             ? `<button class="ghost-btn slim" data-shader-install="${esc(item.key)}">在启动器安装</button>`
-            : `<span class="dep-meta">${item.supported ? '需手动安装' : '当前版本不匹配'}</span>`;
+            : `<span class="dep-meta">${item.error ? esc(item.error) : item.supported ? '需手动安装' : '当前版本不匹配'}</span>`;
         return `
         <div class="dep-item ${item.supported ? '' : 'required'}">
           <div class="dep-icon">${item.icon ? `<img src="${esc(item.icon)}" alt="" loading="lazy" />` : '✦'}</div>
@@ -1154,7 +1299,7 @@ function showShaderGate(data, query) {
       };
 
       const reload = async () => {
-        const fresh = await api.modrinth.dependencies(query).catch(() => null);
+        const fresh = await fetchDeps().catch(() => null);
         if (fresh && fresh.ok && fresh.kind === 'shader') {
           latest = fresh;
           render();
@@ -1171,7 +1316,7 @@ function showShaderGate(data, query) {
           button.textContent = '安装中…';
         }
         try {
-          await api.modrinth.install({
+          await runInstall({
             projectId: item.projectId,
             versionId: item.versionId,
             contentType: 'mod',
@@ -1210,13 +1355,200 @@ function showShaderGate(data, query) {
 }
 
 /**
- * 安装前的前置引导入口。
+ * CurseForge 前置依赖弹窗（独立于 Modrinth）
+ *
+ * 与原有自动补齐不同：CurseForge 前置只提供「打开 CurseForge 页面」引导，
+ * 不在后台静默批量下载；用户可勾选「我已经安装前置，跳过依赖检查」，勾选后继续会再次确认风险。
+ */
+function showCurseForgeDependencyGate(payload, data, query) {
+  return new Promise((resolve) => {
+    let latest = data;
+    const finish = (result) => {
+      closeModal();
+      resolve(result);
+    };
+
+    const nodeHtml = (node, depth = 0) => {
+      const zh = window.XueCraftZh.knownFor(node.slug, node.title, node.projectType || 'mod');
+      const title = zh ? zh.zh : node.title;
+      const badge = node.installed
+        ? '<span class="dep-badge ok">已安装</span>'
+        : node.missing
+          ? '<span class="dep-badge danger">信息缺失</span>'
+          : '<span class="dep-badge muted-badge">未安装</span>';
+      const meta = node.missing
+        ? 'CurseForge 未返回该项目信息，可能已下架或接口受限，请自行核对'
+        : `${node.fileName || node.versionNumber || '未找到兼容文件'}${
+            node.downloadAvailable === false ? ' · 文件未开放第三方下载' : ''
+          }`;
+      // 信息缺失的前置也给出 CurseForge 搜索页，方便用户自行核对，但不自动下载
+      const openUrl =
+        node.url ||
+        (node.missing
+          ? `https://www.curseforge.com/minecraft/search?search=${encodeURIComponent(
+              node.fileName || node.title || node.projectId
+            )}`
+          : '');
+      const open = openUrl
+        ? `<button class="ghost-btn slim" data-cf-open="${esc(openUrl)}">打开 CurseForge</button>`
+        : '';
+      const children = (node.children || []).map((child) => nodeHtml(child, depth + 1)).join('');
+      return `
+        <div class="dep-item ${node.required && !node.installed ? 'required' : ''}" style="${depth ? 'margin-left:18px' : ''}">
+          <div class="dep-icon">${node.icon ? `<img src="${esc(node.icon)}" alt="" loading="lazy" />` : '✦'}</div>
+          <div class="dep-main">
+            <div class="dep-title"><strong>${esc(title)}</strong>${badge}</div>
+            <span class="dep-meta">${esc(meta)}</span>
+            ${children ? `<div class="dep-children">${children}</div>` : ''}
+          </div>
+          ${open}
+        </div>`;
+    };
+
+    const render = () => {
+      const d = latest;
+      const required = d.required || [];
+      const optional = d.optional || [];
+      const tools = d.tools || [];
+      const embedded = d.embedded || [];
+      const missing = required.filter((node) => node.missing && !node.installed);
+      const notInstalled = required.filter((node) => !node.installed && !node.missing);
+      const noDeps = !required.length && !optional.length && !tools.length && !embedded.length;
+      const zh = window.XueCraftZh.knownFor(d.project.slug, d.project.title, d.project.type || 'mod');
+      const projectTitle = zh ? zh.zh : d.project.title;
+
+      const banner = noDeps
+        ? '<div class="dep-ok">未发现前置依赖，可以直接安装。</div>'
+        : missing.length
+          ? `<div class="dep-warning">有 ${missing.length} 个必需前置无法从 CurseForge 读取到信息（可能已下架或被隐藏）。这不会阻止下载，但请自行确认前置是否齐全，缺少必需前置会导致游戏崩溃。</div>`
+          : notInstalled.length
+            ? `<div class="dep-warning">缺少 ${notInstalled.length} 个必需前置（Required）。缺少必需前置会导致游戏崩溃或无法进入世界，请先到 CurseForge 页面安装。</div>`
+            : required.length
+              ? '<div class="dep-ok">必需前置均已安装，可以继续。</div>'
+              : '<div class="dep-ok">没有必需前置，以下为可选 / 工具依赖。</div>';
+
+      openModal(`
+        <div class="modal">
+          <div class="modal-head">
+            <div class="resource-icon">${d.project.icon ? `<img src="${esc(d.project.icon)}" alt="" loading="lazy" />` : '✦'}</div>
+            <div style="flex:1">
+              <h3>${esc(projectTitle)} · 前置依赖</h3>
+              <p>CurseForge · Minecraft ${esc(d.mcVersion || '未指定')} · ${esc(d.loaderName || '原版')}</p>
+            </div>
+            <button class="icon-btn" id="cfDepClose">×</button>
+          </div>
+          ${banner}
+          ${
+            required.length
+              ? `<div class="modal-section">
+                   <h4>必需前置（Required，${required.length}）<button class="ghost-btn slim dep-refresh" id="cfDepRefresh">重新检测已安装</button></h4>
+                   <div class="dep-list">${required.map((node) => nodeHtml(node)).join('')}</div>
+                 </div>`
+              : ''
+          }
+          ${
+            optional.length
+              ? `<div class="modal-section"><h4>可选前置（Optional，${optional.length}）</h4><div class="dep-list">${optional
+                  .map((node) => nodeHtml(node))
+                  .join('')}</div></div>`
+              : ''
+          }
+          ${
+            tools.length
+              ? `<div class="modal-section"><h4>工具依赖（Tool，${tools.length}）</h4><div class="dep-list">${tools
+                  .map((node) => nodeHtml(node))
+                  .join('')}</div></div>`
+              : ''
+          }
+          ${
+            embedded.length
+              ? `<div class="modal-section"><h4>嵌入式依赖（Embedded，已随本体内置）</h4><div class="hint">${esc(
+                  embedded.map((node) => node.title).join('、')
+                )}</div></div>`
+              : ''
+          }
+          ${d.incompatibleCount ? `<div class="hint">另有 ${d.incompatibleCount} 个前置与当前游戏版本 / 加载器不兼容，已隐藏。</div>` : ''}
+          ${
+            (d.warnings || []).length
+              ? `<div class="hint">${esc([...new Set(d.warnings)].join('；'))}</div>`
+              : ''
+          }
+          <div class="dep-warning">CurseForge 的前置只跳转 CurseForge 资源页面，不会自动映射到 Modrinth，也不会在后台静默批量下载。</div>
+          <label class="cf-skip"><input type="checkbox" id="cfSkipDeps" /> 我已经安装前置，跳过依赖检查</label>
+          <div id="cfSkipRisk" class="dep-warning" style="display:none">跳过依赖检查后，启动器不再提示缺失的必需前置；若前置不全，游戏可能崩溃或存档异常，风险由你自行承担。</div>
+          <div class="modal-actions">
+            <button class="ghost-btn" id="cfDepCancel">取消</button>
+            <button class="primary-btn" id="cfDepContinue">继续安装目标 Mod</button>
+          </div>
+        </div>`);
+
+      const skipBox = $('#cfSkipDeps');
+      if (skipBox) {
+        skipBox.addEventListener('change', () => {
+          const risk = $('#cfSkipRisk');
+          if (risk) risk.style.display = skipBox.checked ? '' : 'none';
+        });
+      }
+
+      $$('#modalRoot [data-cf-open]').forEach((button) => {
+        button.addEventListener('click', () => api.openExternal(button.dataset.cfOpen).catch(() => {}));
+      });
+      $('#cfDepClose').addEventListener('click', () => finish({ proceed: false }));
+      $('#cfDepCancel').addEventListener('click', () => finish({ proceed: false }));
+
+      const confirmSkip = () => {
+        openModal(`
+          <div class="modal">
+            <div class="modal-head"><div style="flex:1"><h3>确定跳过前置检查？</h3></div></div>
+            <div class="dep-warning">缺少必需前置时，游戏可能直接崩溃、无法进入世界或出现方块 / 物品丢失。确认继续安装目标 Mod 吗？</div>
+            <div class="modal-actions">
+              <button class="ghost-btn" id="cfSkipBack">返回</button>
+              <button class="ghost-btn danger" id="cfSkipConfirm">仍然继续</button>
+            </div>
+          </div>`);
+        $('#cfSkipBack').addEventListener('click', render);
+        $('#cfSkipConfirm').addEventListener('click', () =>
+          finish({ proceed: true, installDependencies: false })
+        );
+      };
+
+      $('#cfDepContinue').addEventListener('click', () => {
+        const checked = $('#cfSkipDeps') && $('#cfSkipDeps').checked;
+        if (checked) confirmSkip();
+        else finish({ proceed: true, installDependencies: false });
+      });
+
+      const refresh = $('#cfDepRefresh');
+      if (refresh) {
+        refresh.addEventListener('click', async () => {
+          refresh.disabled = true;
+          refresh.textContent = '检测中…';
+          const fresh = await api.curseforge.dependencies(query).catch(() => null);
+          refresh.disabled = false;
+          refresh.textContent = '重新检测已安装';
+          if (fresh && fresh.ok) {
+            latest = fresh;
+            render();
+          } else {
+            toast('无法重新读取依赖信息，请自行确认前置是否已安装', 'error', 5000);
+          }
+        });
+      }
+    };
+
+    render();
+  });
+}
+
+/**
  * 返回 { proceed, installDependencies }：
  *   proceed=false 表示用户取消安装；
  *   installDependencies=false 表示用户明确选择跳过前置。
  */
-async function runDependencyGate(payload, type) {
+async function runDependencyGate(payload, type, source = 'modrinth') {
   if (!['mod', 'shader'].includes(type)) return { proceed: true, installDependencies: true };
+  const isCf = source === 'curseforge';
+  const sourceName = isCf ? 'CurseForge' : 'Modrinth';
 
   const target = payload.targetVersionId || '';
   const ctx = depTargetContext(target);
@@ -1233,18 +1565,18 @@ async function runDependencyGate(payload, type) {
     <div class="modal">
       <div class="modal-head"><div style="flex:1"><h3>正在检查${
         type === 'shader' ? '光影加载器' : '前置依赖'
-      }…</h3><p>正在读取 Modrinth 依赖信息</p></div></div>
+      }…</h3><p>正在读取 ${sourceName} 依赖信息</p></div></div>
       <div class="hint">多层依赖会逐层解析，可能需要几秒钟，请稍候。</div>
     </div>`);
 
   let data;
   try {
-    data = await api.modrinth.dependencies(query);
+    data = isCf ? await api.curseforge.dependencies(query) : await api.modrinth.dependencies(query);
   } catch (err) {
     data = { ok: false, message: friendlyError(err) };
   }
 
-  if (!data || data.ok === false) return showDependencyFailure(data && data.message);
+  if (!data || data.ok === false) return showDependencyFailure(data && data.message, sourceName);
 
   // 本地已装齐必需前置 / 已装好光影加载器时不再重复弹窗
   if (type === 'mod' && data.kind === 'mod') {
@@ -1263,13 +1595,20 @@ async function runDependencyGate(payload, type) {
     }
   }
 
-  if (type === 'shader') return showShaderGate(data, query);
-  return showModDependencyGate(payload, data, query);
+  if (type === 'shader') {
+    return showShaderGate(
+      data,
+      query,
+      isCf ? { reload: () => api.curseforge.dependencies(query), install: (p) => api.curseforge.install(p) } : {}
+    );
+  }
+  return isCf ? showCurseForgeDependencyGate(payload, data, query) : showModDependencyGate(payload, data, query);
 }
 
 async function installFromModal() {
   const { project, versions, selectedVersionId } = state.modal;
   if (!project) return;
+  const source = state.modal.source === 'curseforge' ? 'curseforge' : 'modrinth';
   const version = versions.find((v) => v.id === selectedVersionId) || versions[0];
   if (!version) return;
   const type = state.modrinth.type;
@@ -1305,12 +1644,13 @@ async function installFromModal() {
   }
   // 前置依赖 / 光影加载器引导：先引导装齐前置，再回来安装目标资源
   if (type === 'mod' || type === 'shader') {
-    const gate = await runDependencyGate(payload, type);
+    const gate = await runDependencyGate(payload, type, source);
     if (!gate.proceed) {
-      openProjectModal(project.slug || project.id).catch(() => {});
+      // CurseForge 详情按数字 ID 查询；Modrinth 保持原有 slug 跳转
+      openProjectModal(source === 'curseforge' ? project.id : project.slug || project.id, source).catch(() => {});
       return;
     }
-    payload.installDependencies = gate.installDependencies !== false;
+    payload.installDependencies = source === 'curseforge' ? false : gate.installDependencies !== false;
   }
 
   const installButton = $('#mdInstall');
@@ -1320,8 +1660,17 @@ async function installFromModal() {
     return;
   }
   try {
-    const result = await api.modrinth.install(payload);
-    toast(type === 'modpack' ? '整合包安装完成' : '资源安装完成', 'success');
+    const result =
+      source === 'curseforge' ? await api.curseforge.install(payload) : await api.modrinth.install(payload);
+    // CurseForge 未提供 SHA-1 时明确提示用户自行核对，不假装校验通过
+    const hashNote =
+      source === 'curseforge' && result && result.hashVerified === false
+        ? '（CurseForge 未提供文件哈希，请自行核对文件安全）'
+        : '';
+    toast(
+      `${type === 'modpack' ? '整合包安装完成' : '资源安装完成'}（${source === 'curseforge' ? 'CurseForge' : 'Modrinth'}）${hashNote}`,
+      hashNote ? 'info' : 'success'
+    );
     if (result && result.isolationEnabled) {
       state.config.isolation = true;
       const isolationInfo = $('#isolationInfo');
@@ -1678,6 +2027,8 @@ function renderSettingsValues() {
   $('#setGameArgs').value = c.gameArgs || '';
   $('#setConcurrency').value = c.downloadConcurrency || 16;
   $('#setMsClientId').value = c.msClientId || '';
+  // CurseForge Key 保存在本地 config.json，输入框用密码样式回填，便于修改或清空
+  if ($('#setCfApiKey')) $('#setCfApiKey').value = c.curseforgeApiKey || '';
   $('#setMirror').checked = c.useMirror !== false;
   $('#setIsolation').checked = c.isolation !== false;
   $('#setAutoUpdate').checked = c.autoCheckUpdate !== false;
@@ -1703,6 +2054,7 @@ async function saveSettings() {
     javaPath: $('#setJavaPath').value,
     msClientId: $('#setMsClientId').value.trim(),
     autoCheckUpdate: $('#setAutoUpdate').checked,
+    curseforgeApiKey: $('#setCfApiKey').value.trim(),
   };
   if (patch.memoryMax < patch.memoryMin) {
     toast('最大内存不能小于最小内存', 'error');
@@ -1710,11 +2062,48 @@ async function saveSettings() {
   }
   try {
     state.config = await api.config.save(patch);
+    try {
+      state.cfStatus = await api.curseforge.status();
+    } catch {
+      state.cfStatus = { configured: Boolean(patch.curseforgeApiKey), source: '' };
+    }
+    renderSourceStatus();
     renderSettingsValues();
     renderVersions();
     toast('设置已保存', 'success');
   } catch (err) {
     toast(`保存失败：${friendlyError(err)}`, 'error');
+  }
+}
+
+/** 测试 CurseForge API Key：先把输入框里的 Key 保存到配置，再请求官方接口验证 */
+async function testCfApiKey() {
+  const btn = $('#btnTestCfKey');
+  const statusEl = $('#cfKeyStatus');
+  const key = $('#setCfApiKey').value.trim();
+  if (!key && !(state.cfStatus && state.cfStatus.configured)) {
+    statusEl.textContent = '请先填写 CurseForge API Key（申请地址：console.curseforge.com）。';
+    return;
+  }
+  btn.disabled = true;
+  statusEl.textContent = '正在测试 CurseForge 连接…';
+  try {
+    if (key) state.config = await api.config.save({ curseforgeApiKey: key });
+    const result = await api.curseforge.test();
+    state.cfStatus = await api.curseforge.status().catch(() => state.cfStatus);
+    renderSourceStatus();
+    if (result && result.ok) {
+      statusEl.textContent = `连接成功：${result.name || 'Minecraft'}`;
+      toast('CurseForge API Key 可用', 'success');
+    } else {
+      statusEl.textContent = (result && result.message) || '测试失败';
+      toast(`CurseForge 测试失败：${(result && result.message) || '未知错误'}`, 'error', 6500);
+    }
+  } catch (err) {
+    statusEl.textContent = friendlyError(err);
+    toast(`CurseForge 测试失败：${friendlyError(err)}`, 'error', 6500);
+  } finally {
+    btn.disabled = false;
   }
 }
 
@@ -1959,6 +2348,28 @@ function bindEvents() {
     searchModrinth(true);
   });
 
+  // 资源来源复选框：Modrinth / CurseForge 相互独立，可单选也可同时勾选并行搜索
+  const bindSourceCheck = (selector, source) => {
+    const box = $(selector);
+    if (!box) return;
+    box.addEventListener('change', () => {
+      state.modrinth.sources[source] = box.checked;
+      if (!selectedSources().length) {
+        // 至少保留一个来源，避免出现「无来源可搜」的空状态
+        box.checked = true;
+        state.modrinth.sources[source] = true;
+        toast('请至少保留一个资源来源', 'error');
+        return;
+      }
+      if (source === 'curseforge' && box.checked && !state.cfStatus.configured) {
+        toast('CurseForge 需要先在「设置」中填写 API Key，本次搜索会显示对应错误提示', 'info', 5200);
+      }
+      searchModrinth(true);
+    });
+  };
+  bindSourceCheck('#sourceModrinth', 'modrinth');
+  bindSourceCheck('#sourceCurseforge', 'curseforge');
+
   $('#btnModrinthSearch').addEventListener('click', () => {
     state.modrinth.query = $('#modrinthSearch').value.trim();
     state.modrinth.gameVersion = $('#modrinthGameVersion').value;
@@ -1976,7 +2387,18 @@ function bindEvents() {
 
   $('#modrinthResults').addEventListener('click', (e) => {
     const card = e.target.closest('[data-project]');
-    if (card) openProjectModal(card.dataset.project);
+    if (card) openProjectModal(card.dataset.project, card.dataset.source || 'modrinth');
+  });
+
+  // 单个来源失败时只重试失败来源，不影响另一来源已经展示的结果
+  $('#modrinthSourceErrors').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-retry-source]');
+    if (!btn) return;
+    const source = btn.dataset.retrySource;
+    state.modrinth.offsets[source] = 0;
+    state.modrinth.pools[source] = [];
+    state.modrinth.errors[source] = '';
+    searchModrinth(true);
   });
 
   $('#modalRoot').addEventListener('click', (e) => {
@@ -2027,6 +2449,7 @@ function bindEvents() {
   });
 
   $('#btnSaveSettings').addEventListener('click', saveSettings);
+  $('#btnTestCfKey').addEventListener('click', testCfApiKey);
   $('#btnPickGameDir').addEventListener('click', async () => {
     const dir = await api.config.pickDir();
     if (dir) $('#setGameDir').value = dir;

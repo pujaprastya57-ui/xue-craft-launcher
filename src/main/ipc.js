@@ -15,6 +15,9 @@ const forge = require('./loaders/forge');
 const modrinthApi = require('./modrinth/api');
 const modrinthInstaller = require('./modrinth/installer');
 const modrinthDeps = require('./modrinth/dependencies');
+const curseforgeApi = require('./curseforge/api');
+const curseforgeInstaller = require('./curseforge/installer');
+const curseforgeDeps = require('./curseforge/dependencies');
 const translate = require('./translate');
 const updater = require('./updater');
 
@@ -101,7 +104,7 @@ function registerIpc(getWindow) {
 
   // ---------- 任务栏进度条 ----------
   // 只有下载/安装类任务显示在任务栏图标上，避免登录、启动游戏时误显示
-  const TASKBAR_SCOPES = new Set(['install', 'repair', 'loader', 'modrinth', 'java']);
+  const TASKBAR_SCOPES = new Set(['install', 'repair', 'loader', 'modrinth', 'curseforge', 'java']);
   let taskbarTimer = null;
   const resetTaskbar = () => {
     if (taskbarTimer) {
@@ -309,6 +312,60 @@ function registerIpc(getWindow) {
       }
     })
   );
+
+  // ---------- CurseForge ----------
+  // 与 Modrinth 完全独立：独立缓存、独立错误码、独立安装入口，不做跨平台 ID 映射
+  ipcMain.handle('curseforge:status', () => curseforgeApi.status());
+  ipcMain.handle('curseforge:test', () => curseforgeApi.test());
+  ipcMain.handle('curseforge:search', (_e, options) => curseforgeApi.search(options || {}));
+  ipcMain.handle('curseforge:project', (_e, id) => curseforgeApi.getProject(id));
+  ipcMain.handle('curseforge:versions', (_e, { projectId, gameVersion, loader }) =>
+    curseforgeApi.getVersions(projectId, { gameVersion, loader })
+  );
+  // 依赖读取失败时返回 ok:false，由界面提示「自行注意前置」，不阻断下载
+  ipcMain.handle('curseforge:dependencies', async (_e, payload) => {
+    try {
+      return await curseforgeDeps.resolve(payload || {});
+    } catch (err) {
+      return {
+        ok: false,
+        source: 'curseforge',
+        code: (err && err.code) || 'error',
+        message: (err && err.message) || String(err),
+      };
+    }
+  });
+  ipcMain.handle('curseforge:install', async (_e, payload) =>
+    exclusive('安装 CurseForge 资源', async () => {
+      const report = reporter('curseforge', 'CurseForge');
+      try {
+        if (payload.contentType === 'modpack') {
+          return await curseforgeInstaller.installModpack({
+            projectId: payload.projectId,
+            versionId: payload.versionId,
+            report,
+          });
+        }
+        // 资源安装必须落到选中版本的隔离目录；隔离关闭时自动开启，避免装进共享目录
+        const targetVersionId = assertVersionId(payload.targetVersionId);
+        let isolationEnabled = false;
+        if (!paths.loadConfig().isolation) {
+          paths.saveConfig({ isolation: true });
+          isolationEnabled = true;
+        }
+        const result = await curseforgeInstaller.installContent({
+          ...payload,
+          targetVersionId,
+          report,
+        });
+        return { ...result, isolationEnabled };
+      } catch (err) {
+        report({ phase: 'done', message: '安装失败', completed: 1, total: 1 });
+        throw err;
+      }
+    })
+  );
+
   ipcMain.handle('modrinth:pickPackFile', async () => {
     const result = await dialog.showOpenDialog(getWindow(), {
       properties: ['openFile'],

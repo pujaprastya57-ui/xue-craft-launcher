@@ -1,8 +1,8 @@
 {
   "name": "xuecraft-launcher",
   "productName": "xue Craft launcher",
-  "version": "1.6.14",
-  "description": "第三方非官方 Minecraft 启动器：微软账号登录、原版全版本下载、版本隔离、Modrinth 资源与整合包、Fabric/Forge/NeoForge 支持",
+  "version": "1.6.15",
+  "description": "第三方非官方 Minecraft 启动器：微软账号登录、原版全版本下载、版本隔离、Modrinth 与 CurseForge 资源、Fabric/Forge/NeoForge 支持",
   "author": "xue Craft launcher",
   "license": "UNLICENSED",
   "main": "src/main/main.js",

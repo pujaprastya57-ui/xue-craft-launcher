@@ -200,6 +200,13 @@
               <button data-type="datapack">数据包</button>
             </div>
 
+            <div class="panel source-panel">
+              <span class="source-label">资源来源</span>
+              <label class="source-check"><input type="checkbox" id="sourceModrinth" checked /><span class="source-dot modrinth"></span>Modrinth</label>
+              <label class="source-check"><input type="checkbox" id="sourceCurseforge" /><span class="source-dot curseforge"></span>CurseForge</label>
+              <span class="hint grow" id="sourceHint">两个来源独立检索，可同时勾选并行搜索；CurseForge 需要先在设置中填写 API Key。</span>
+            </div>
+
             <div class="panel toolbar-panel">
               <div class="row-gap grow">
                 <input class="search grow" id="modrinthSearch" placeholder="搜索资源，支持中文（如：钠 / 优化 / 机械动力）" />
@@ -221,6 +228,7 @@
               <button class="primary-btn slim" id="btnModrinthSearch">搜索</button>
             </div>
             <div class="hint" id="modrinthHint">支持中文搜索；常见资源显示社区通用中文名称与中文简介，未收录的资源保留作者英文原文。</div>
+            <div class="source-errors" id="modrinthSourceErrors"></div>
             <div class="resource-grid" id="modrinthResults"></div>
             <div class="load-more-wrap"><button class="ghost-btn" id="btnLoadMore">加载更多</button></div>
           </section>
@@ -281,6 +289,15 @@
                   <label>Microsoft 登录应用 ID（高级）</label>
                   <input id="setMsClientId" placeholder="留空则使用内置默认值" />
                   <div class="hint">建议填写你自己在 Azure / Entra 注册的 client id（需同时开启桌面应用与设备代码流）；留空时使用内置默认 ID。</div>
+                </div>
+                <div class="field">
+                  <label>CurseForge API Key</label>
+                  <div class="row-gap">
+                    <input id="setCfApiKey" class="grow" type="password" placeholder="粘贴 CurseForge API Key" autocomplete="off" />
+                    <button class="ghost-btn slim" id="btnTestCfKey">测试</button>
+                  </div>
+                  <div class="hint">申请地址：console.curseforge.com → API Keys。Key 保存在数据目录 config.json 的 curseforgeApiKey 字段；也可用环境变量 CURSEFORGE_API_KEY。未配置时 CurseForge 搜索不可用，Modrinth 不受影响。</div>
+                  <div class="hint" id="cfKeyStatus"></div>
                 </div>
                 <div class="field">
                   <label>版本隔离</label>
