@@ -276,10 +276,16 @@ function registerIpc(getWindow) {
   ipcMain.handle('modrinth:install', async (_e, payload) =>
     exclusive('安装 Modrinth 资源', async () => {
       const report = reporter('modrinth', 'Modrinth');
-      if (payload.contentType === 'modpack') {
-        return modrinthInstaller.installModpack({ projectId: payload.projectId, versionId: payload.versionId, report });
+      try {
+        if (payload.contentType === 'modpack') {
+          return await modrinthInstaller.installModpack({ projectId: payload.projectId, versionId: payload.versionId, report });
+        }
+        return await modrinthInstaller.installContent({ ...payload, report });
+      } catch (err) {
+        // 改动点：失败时也结束进度，避免任务栏与进度卡停在 100%
+        report({ phase: 'done', message: '安装失败', completed: 1, total: 1 });
+        throw err;
       }
-      return modrinthInstaller.installContent({ ...payload, report });
     })
   );
   ipcMain.handle('modrinth:pickPackFile', async () => {
@@ -379,6 +385,15 @@ function registerIpc(getWindow) {
   ipcMain.handle('game:openFolder', (_e, versionId) =>
     shell.openPath(paths.gameDir(assertVersionId(versionId)))
   );
+  // 打开该版本游戏目录下的 Mod / 光影 / 资源包文件夹（不存在时自动创建）
+  const CONTENT_FOLDERS = { mods: 'mods', shaderpacks: 'shaderpacks', resourcepacks: 'resourcepacks' };
+  ipcMain.handle('game:openContentFolder', async (_e, versionId, kind) => {
+    const folder = CONTENT_FOLDERS[kind];
+    if (!folder) throw new Error('未知的文件夹类型');
+    const dir = path.join(paths.gameDir(assertVersionId(versionId)), folder);
+    await fs.promises.mkdir(dir, { recursive: true });
+    return shell.openPath(dir);
+  });
   ipcMain.handle('logs:openDir', () => shell.openPath(paths.dirs.logs()));
   ipcMain.handle('logs:latest', async (_e, versionId) => {
     const dir = paths.dirs.logs();

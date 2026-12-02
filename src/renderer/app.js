@@ -111,7 +111,13 @@ function setInstalling(flag, label = '') {
 function syncLaunchButton() {
   const btn = $('#btnLaunch');
   if (!btn) return;
-  btn.disabled = state.installing || !selectedVersionInfo();
+  const hasVersion = !!selectedVersionInfo();
+  btn.disabled = state.installing || !hasVersion;
+  // 首页快捷文件夹按钮：没有选中版本时禁用
+  for (const id of ['#btnOpenMods', '#btnOpenShaders', '#btnOpenResourcePacks']) {
+    const folderBtn = $(id);
+    if (folderBtn) folderBtn.disabled = state.installing || !hasVersion;
+  }
 }
 
 /** 开始一个下载/安装任务；已有任务进行中时提示并返回 false */
@@ -614,7 +620,7 @@ async function searchModrinth(reset = false) {
   if (hint) {
     hint.textContent = zh.changed
       ? `已将中文关键词转换为：${zh.query}`
-      : '支持中文搜索，会自动转换为 Modrinth 英文检索词；资源名称保留英文，常见资源类型与术语显示中文标准译名。';
+      : '支持中文搜索，会自动转换为 Modrinth 英文检索词；常见资源显示社区通用中文名称与中文简介，未收录的资源保留作者英文原文。';
   }
   try {
     const data = await api.modrinth.search({
@@ -885,6 +891,8 @@ async function installFromModal() {
     const btn = $('#mdInstall');
     if (btn) btn.disabled = false;
     setInstalling(false);
+    // 改动点：无论成功失败都收起进度卡，避免停在 100%
+    hideProgressLater();
   }
 }
 
@@ -1313,6 +1321,19 @@ function bindEvents() {
   $('#btnOpenGameDir').addEventListener('click', () => {
     if (state.selectedVersion) api.game.openFolder(state.selectedVersion);
   });
+  // 首页快捷打开当前版本的 Mod / 光影 / 资源包文件夹
+  const openContentFolder = (kind) => {
+    if (!state.selectedVersion) {
+      toast('请先安装并选择一个版本', 'error');
+      return;
+    }
+    api.game.openContentFolder(state.selectedVersion, kind).catch((err) => {
+      toast(`打开文件夹失败：${friendlyError(err)}`, 'error');
+    });
+  };
+  $('#btnOpenMods').addEventListener('click', () => openContentFolder('mods'));
+  $('#btnOpenShaders').addEventListener('click', () => openContentFolder('shaderpacks'));
+  $('#btnOpenResourcePacks').addEventListener('click', () => openContentFolder('resourcepacks'));
   $('#btnVersionOptions').addEventListener('click', () => switchView('versions'));
   $('#btnLoginQuick').addEventListener('click', () => switchView('account'));
   $('#accountMini').addEventListener('click', () => switchView('account'));

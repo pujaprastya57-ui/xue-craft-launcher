@@ -73,6 +73,7 @@ contextBridge.exposeInMainWorld('xuecraft', {
   game: {
     launch: (versionId) => invoke('game:launch', versionId),
     openFolder: (versionId) => invoke('game:openFolder', versionId),
+    openContentFolder: (versionId, kind) => invoke('game:openContentFolder', versionId, kind),
   },
 
   logs: {

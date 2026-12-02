@@ -120,16 +120,70 @@
     mobgrindingutils: { zh: '刷怪塔实用设备', desc: '提供刷怪与经验收集的实用机器。' },
     torchmaster: { zh: '火把大师', desc: '限制火把周围的刷怪，方便控制怪物生成。' },
 
+    /* ---- 整合包：按 Modrinth 下载量收录，名称用社区通用叫法 ---- */
+    fabulouslyoptimized: { zh: '极致优化', desc: '以性能优化为核心的轻量整合包，保留原版玩法，预装钠、锂等优化 Mod，适合低配与追求流畅的玩家。' },
+    zombieinvade100days: { zh: '僵尸入侵 100 天', desc: '僵尸末日生存整合包，围绕 100 天生存挑战展开，包含大量僵尸与生存压力。' },
+    cobblemonfabric: { zh: 'Cobblemon 官方整合包（Fabric）', desc: 'Cobblemon 官方整合包，围绕宝可梦捕捉、培养与对战，安装后即可直接开玩。' },
+    cobbleverse: { zh: 'COBBLEVERSE 宝可梦冒险', desc: '以 Cobblemon 为核心的宝可梦冒险整合包，包含任务、探索与养成内容。' },
+    battlearmorytacz: { zh: 'BattleArmory TACZ', desc: '围绕现代枪械的整合包，每次重生随机配发 400 多种枪械，适合射击与战斗玩法。' },
+    bettermcfabricbmc2: { zh: 'Better MC（Fabric 版）', desc: '保留原版风格并扩充生物群系、结构、装备与冒险内容的整合包。' },
+    bettermcforgebmc4: { zh: 'Better MC（Forge 版）', desc: 'Better MC 的 Forge 版本，扩充冒险、结构、装备与生物群系内容。' },
+    sodiumplus: { zh: 'Sodium Plus（钠增强）', desc: '以钠为核心的客户端优化整合包，附加少量实用调整，提升帧率与流畅度。' },
+    vanillaperfected: { zh: 'Vanilla Perfected', desc: '在原版基础上精选 Vanilla+ Mod 与资源包，改善画面与整体体验。' },
+    thepixelmonmodpack: { zh: 'Pixelmon 整合包', desc: '预配置好的 Pixelmon 整合包，安装后即可体验宝可梦玩法。' },
+    prominence2fabric: { zh: 'Prominence II：Hasturian Era', desc: '以自定义内容为核心、剧情丰富的 RPG 整合包，包含等级、任务与战斗系统。' },
+    slimesadventure: { zh: '史莱姆冒险（转生史莱姆）', desc: '以《关于我转生变成史莱姆这档事》为主题的整合包，包含相关种族、技能与冒险内容。' },
+    skyblockenhanced: { zh: 'SkyBlock Enhanced（Hypixel 空岛）', desc: '面向 Hypixel 空岛的整合包，内置现代版本所需的优化与辅助 Mod。' },
+    cavehorrorprojectmodpack: { zh: '洞穴恐怖计划', desc: '主打洞穴探索的恐怖整合包，包含恐怖生物、音效与压抑氛围。' },
+    optifabricmodpack: { zh: 'OptiFabric 整合包', desc: '以 OptiFabric 为核心的整合包，为 Fabric 提供 OptiFine 兼容。' },
+    fps: { zh: 'FPS 优化整合包', desc: '只包含性能优化 Mod 的极简整合包，尽可能提升帧率。' },
+    createplus: { zh: '机械动力 +', desc: '围绕机械动力展开的轻量 Vanilla+ 整合包，附带少量优化与实用 Mod。' },
+    remarkably: { zh: 'Remarkably 优化整合包', desc: '以性能优化为目标的整合包，适合低配电脑。' },
+    terrafirmacraft: { zh: '群峦传说', desc: '重制生存与地形生成的硬核整合包，强调真实的气候、农业与冶炼。' },
+
+    /* ---- 光影 ---- */
     complementaryshaders: { zh: '互补光影', desc: '广受欢迎的写实光影，画质与性能平衡出色。' },
     complementaryreimagined: { zh: '互补光影（重构版）', desc: '互补光影的重构版本，画面更精致。' },
+    complementaryunbound: { zh: '互补光影（Unbound）', desc: '互补光影的另一分支，画面风格更自由。' },
     bslshaders: { zh: 'BSL 光影', desc: '经典写实光影，画面柔和、色调自然。' },
     sildursvibrantshaders: { zh: 'Sildur 鲜艳光影', desc: '色彩鲜艳、风格明快的热门光影。' },
-    seus: { zh: 'SEUS 光影', desc: '经典写实光影系列，画面真实细腻。' },
-    chocapic13: { zh: '巧克力光影', desc: '老牌光影，风格清新、配置友好。' },
-    makeupultrafastshaders: { zh: '极速光影', desc: '主打低配可用的轻量光影。' },
+    makeupultrafastshaders: { zh: '极速光影', desc: '主打低配可用的轻量光影，性能与画质平衡。' },
     photonshader: { zh: 'Photon 光影', desc: '高质量写实光影，细节丰富。' },
-    blisshaders: { zh: 'Bliss 光影', desc: '柔和唯美的写实光影。' },
+    blisshader: { zh: 'Bliss 光影', desc: '柔和唯美的写实光影，性能表现良好。' },
     rethinkingvoxels: { zh: '重构体素', desc: '体积光照与云层表现突出的光影。' },
+    kappashader: { zh: 'Kappa 光影', desc: '偏写实的高质量光影，云层与水面表现突出。' },
+    solasshader: { zh: 'Solas 光影', desc: '现代奇幻风格的彩色光照光影，适合建筑与风景。' },
+    superdupervanilla: { zh: 'Super Duper Vanilla 光影', desc: '在原版风格基础上增强光照、阴影与天空细节的光影。' },
+    astralex: { zh: 'AstraLex 光影', desc: '色彩明快的卡通写实光影，自定义选项丰富。' },
+    nostalgiashader: { zh: '怀旧光影', desc: '还原旧版 Minecraft 观感的光影，怀旧风格。' },
+    mellow: { zh: 'Mellow 光影', desc: '绘画风格的光影，色彩柔和，适合风景与截图。' },
+    insanityshader: { zh: 'Insanity 光影', desc: '恐怖主题的风格化光影，可高度自定义。' },
+    miniatureshader: { zh: 'Miniature 光影', desc: '极轻量的光影，提供阴影与反射，配置友好。' },
+    pastelshaders: { zh: 'Pastel 光影', desc: '柔和的粉彩色调光影，风格清新。' },
+    hystericshaders: { zh: 'Hysteria 光影', desc: '恐怖氛围、可高度自定义的光影。' },
+    potatoshaders: { zh: '土豆光影', desc: '极轻量的光影，低配电脑也能使用。' },
+    vanillaa: { zh: 'VanillAA 光影', desc: '在原版渲染基础上加入 TAA 抗锯齿。' },
+    spooklementary: { zh: 'Spooklementary（互补恐怖版）', desc: '互补光影的恐怖风格扩展，氛围阴暗。' },
+
+    /* ---- 数据包 ---- */
+    terralith: { zh: 'Terralith 地形', desc: '用原版方块生成近 100 种新生物群系与壮观地形，无需安装 Mod。' },
+    incendium: { zh: 'Incendium 下界扩展', desc: '重制下界生物群系并加入高难度结构与 Boss 内容。' },
+    nullscape: { zh: 'Nullscape 末地扩展', desc: '扩展末地地形与结构的数据包。' },
+    structory: { zh: 'Structory 结构扩展', desc: '新增多种原版风格结构的数据包。' },
+    structorytowers: { zh: 'Structory：高塔', desc: '新增与生物群系主题契合的高塔结构。' },
+    tectonic: { zh: 'Tectonic 地形', desc: '大幅改变地形生成，生成更宏大的山脉与峡谷。' },
+    geophilic: { zh: 'Geophilic 地形', desc: '增强原版主世界生物群系的地形与植被细节。' },
+    explorify: { zh: 'Explorify 结构扩展', desc: '新增多种原版风格结构与遗迹。' },
+    dungeonsandtaverns: { zh: '地牢与酒馆', desc: '在世界中新增地牢、酒馆等可探索结构的数据包。' },
+    townsandtowers: { zh: '村庄与高塔', desc: '新增村庄、掠夺者前哨与塔楼等结构。' },
+    veinminer: { zh: '连锁挖矿', desc: '挖掘单个矿石即可连锁破坏整条矿脉。' },
+    veinminerenchantment: { zh: '连锁挖矿附魔', desc: '为连锁挖矿添加对应附魔。' },
+    trek: { zh: 'Trek 结构扩展', desc: '重制原版结构生成，让探索更有新鲜感。' },
+    dynamiclights: { zh: '动态光源', desc: '手持或放置光源时实时照亮周围环境。' },
+    spawnanimations: { zh: '生成动画', desc: '敌对生物生成时播放从地下钻出或现身的动画。' },
+    hearths: { zh: '炉火', desc: '为下界生物群系增加装饰与氛围内容。' },
+    trueending: { zh: '真结局（末影龙重制）', desc: '重制末影龙战，加入阶段化难度与新内容。' },
+    fromthefog: { zh: '迷雾之中', desc: '恐怖探索数据包，加入迷雾、怪物与神秘事件。' },
 
     faithful: { zh: '忠实材质包', desc: '在保留原版风格的前提下提升材质分辨率。' },
     patrix: { zh: '帕特里克斯材质包', desc: '高清写实材质包，细节丰富。' },
@@ -273,6 +327,22 @@
     ['怀旧光影', 'nostalgia shaders'],
     ['忠实材质包', 'faithful'],
     ['保持真实', 'stay true'],
+    ['极致优化', 'fabulously optimized'],
+    ['群峦传说', 'terrafirmacraft'],
+    ['宝可梦冒险', 'cobblemon'],
+    ['僵尸入侵', 'zombie invade'],
+    ['连锁挖矿', 'veinminer'],
+    ['地牢与酒馆', 'dungeons and taverns'],
+    ['村庄与高塔', 'towns and towers'],
+    ['真结局', 'true ending'],
+    ['迷雾之中', 'from the fog'],
+    ['下界扩展', 'incendium'],
+    ['末地扩展', 'nullscape'],
+    ['结构扩展', 'structory'],
+    ['Kappa 光影', 'kappa shader'],
+    ['Solas 光影', 'solas shader'],
+    ['土豆光影', 'potato shaders'],
+    ['恐怖光影', 'horror shaders'],
   ];
 
   const TERMS = RAW_TERMS.map(([zh, en]) => [zh, en]).sort((a, b) => b[0].length - a[0].length);
@@ -316,7 +386,15 @@
     const byTitle = normalize(title);
     if (bySlug && KNOWN[bySlug]) return KNOWN[bySlug];
     if (byTitle && KNOWN[byTitle]) return KNOWN[byTitle];
-    if (type && type !== 'mod') return null;
+    // 改动点：整合包/光影/数据包标题常带版本或加载器后缀，允许前缀匹配已知条目
+    if (type && type !== 'mod') {
+      let bestKey = '';
+      for (const key of Object.keys(KNOWN)) {
+        const hit = key.length >= 6 && (bySlug.startsWith(key) || byTitle.startsWith(key));
+        if (hit && key.length > bestKey.length) bestKey = key;
+      }
+      return bestKey ? KNOWN[bestKey] : null;
+    }
     let bestKey = '';
     for (const key of Object.keys(KNOWN)) {
       if (key.length >= 5 && bySlug.includes(key) && key.length > bestKey.length) bestKey = key;

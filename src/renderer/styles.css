@@ -275,6 +275,10 @@ input[type="range"] { padding: 0; background: none; border: none; accent-color: 
 .account-line span { font-size: 11px; color: var(--muted); }
 .memory-block { background: #0b1119; border: 1px solid var(--line); border-radius: 12px; padding: 13px 15px; }
 .launch-actions { display: grid; grid-template-columns: 1fr auto; gap: 10px; }
+/* 首页快捷打开 Mod / 光影 / 资源包文件夹 */
+.folder-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+.folder-actions .ghost-btn { padding: 8px 6px; font-size: 12px; text-align: center; white-space: nowrap; }
+.folder-actions .ghost-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .meta-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .meta-grid > div { background: #0b1119; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-width: 0; }
 .meta-grid span { display: block; font-size: 10px; color: var(--muted); margin-bottom: 4px; }

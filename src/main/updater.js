@@ -9,7 +9,6 @@ const crypto = require('node:crypto');
 const { Readable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const paths = require('./core/paths');
-const { USER_AGENT } = require('./core/http');
 const { extractZipFile } = require('./core/zip');
 
 // Electron 会把以 .asar 结尾的路径当作 asar 压缩包目录处理，
@@ -32,9 +31,44 @@ const SITE_UPDATES = `${SITE_ORIGIN}/updates`;
  * 更新包只包含 app.asar，体积远小于完整安装包。
  */
 const UPDATE_SOURCES = [
-  { id: 'github', name: 'GitHub', base: GITHUB_RELEASES, timeout: 5000 },
-  { id: 'site', name: '官方网站', base: SITE_UPDATES, timeout: 20000 },
+  {
+    id: 'github',
+    name: 'GitHub',
+    base: GITHUB_RELEASES,
+    timeout: 5000,
+    referer: 'https://github.com/',
+  },
+  {
+    id: 'site',
+    name: '官方网站',
+    base: SITE_UPDATES,
+    timeout: 20000,
+    referer: `${SITE_ORIGIN}/`,
+  },
 ];
+
+/**
+ * 更新请求统一使用的标准浏览器 UA。
+ * Cloudflare 等 WAF 会拦截 Electron/Node 的默认 UA，更新接口不再携带启动器标识。
+ */
+const BROWSER_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+/**
+ * 构造更新请求头（改动点：模拟正常浏览器请求，避免被 WAF 按 UA/Referer 拦截）。
+ * 说明：Host 由 fetch 根据 URL 自动生成，浏览器与 Electron 都禁止手动设置 Host；
+ * 只要请求地址是更新域名本身（如 https://www.example.com/updates/latest.json），Host 即正确。
+ * 这里不使用任何绕过人机校验的手段，403 仍需在 Cloudflare 侧为更新路径配置放行规则。
+ */
+function updateHeaders(source, json = true) {
+  return {
+    'User-Agent': BROWSER_UA,
+    Accept: json ? 'application/json, text/plain, */*' : '*/*',
+    'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+    'Cache-Control': 'no-cache',
+    Referer: source.referer || `${source.base}/`,
+  };
+}
 
 /** 最近一次检测到的更新清单，供下载时复用 */
 let lastManifest = null;
@@ -363,8 +397,12 @@ async function fetchManifest(source) {
   try {
     const res = await fetch(`${source.base}/latest.json?t=${Date.now()}`, {
       signal: controller.signal,
-      headers: { 'User-Agent': USER_AGENT, 'Cache-Control': 'no-cache' },
+      headers: updateHeaders(source, true),
     });
+    // 改动点：Cloudflare 托管挑战/防火墙拦截时给出明确提示，避免只显示 “HTTP 403”
+    if (res.status === 403) {
+      throw new Error('更新服务器拒绝访问（403）：请求被 WAF 人机校验拦截，需在 Cloudflare 为更新路径放行');
+    }
     if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText}`);
     clearTimeout(timer);
     timer = setTimeout(() => controller.abort(), 15000);
@@ -447,7 +485,7 @@ async function canWriteResources() {
 async function downloadToFile(
   url,
   dest,
-  { timeout = 15000, idleTimeout = 15000, expectedSize = 0, onProgress } = {}
+  { timeout = 15000, idleTimeout = 15000, expectedSize = 0, onProgress, headers = {} } = {}
 ) {
   const controller = new AbortController();
   let timer = setTimeout(() => controller.abort(), timeout);
@@ -460,9 +498,13 @@ async function downloadToFile(
   try {
     const res = await fetch(url, {
       signal: controller.signal,
-      headers: { 'User-Agent': USER_AGENT, 'Cache-Control': 'no-cache' },
+      headers,
     });
     arm(Math.max(timeout, idleTimeout));
+    // 改动点：区分 WAF 拦截与普通 HTTP 错误，便于用户判断是否为 Cloudflare 403
+    if (res.status === 403) {
+      throw new Error('更新包下载被拒绝（403）：请求被 WAF 人机校验拦截，需在 Cloudflare 为更新路径放行');
+    }
     if (!res.ok || !res.body) throw new Error(`HTTP ${res.status} ${res.statusText}`);
 
     const total = Number(res.headers.get('content-length') || expectedSize || 0);
@@ -539,6 +581,7 @@ async function downloadUpdate({ onStatus, onProgress } = {}) {
         timeout: source.timeout,
         idleTimeout: source.timeout,
         expectedSize: manifest.size,
+        headers: updateHeaders(source, false),
         onProgress: (p) =>
           onProgress && onProgress({ ...p, sourceName: source.name, version: manifest.version }),
       });

@@ -94,6 +94,11 @@
                   <button class="primary-btn big" id="btnLaunch">启动游戏</button>
                   <button class="ghost-btn" id="btnOpenGameDir">打开游戏目录</button>
                 </div>
+                <div class="folder-actions">
+                  <button class="ghost-btn" id="btnOpenMods" disabled title="打开该版本的 mods 文件夹">打开 Mod 文件夹</button>
+                  <button class="ghost-btn" id="btnOpenShaders" disabled title="打开该版本的 shaderpacks 文件夹">打开光影文件夹</button>
+                  <button class="ghost-btn" id="btnOpenResourcePacks" disabled title="打开该版本的 resourcepacks 文件夹">打开资源包文件夹</button>
+                </div>
                 <div class="meta-grid">
                   <div><span>Java</span><strong id="javaInfo">未检测</strong></div>
                   <div><span>版本隔离</span><strong id="isolationInfo">已开启</strong></div>
@@ -215,7 +220,7 @@
               </div>
               <button class="primary-btn slim" id="btnModrinthSearch">搜索</button>
             </div>
-            <div class="hint" id="modrinthHint">支持中文搜索，会自动转换为 Modrinth 英文检索词。资源名称与简介由作者填写，常见资源已内置中文名称。</div>
+            <div class="hint" id="modrinthHint">支持中文搜索；常见资源显示社区通用中文名称与中文简介，未收录的资源保留作者英文原文。</div>
             <div class="resource-grid" id="modrinthResults"></div>
             <div class="load-more-wrap"><button class="ghost-btn" id="btnLoadMore">加载更多</button></div>
           </section>

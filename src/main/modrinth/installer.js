@@ -143,6 +143,15 @@ async function installContent({
       }
     }
   }
+  // 改动点：顶层安装结束时发送 done，避免界面/任务栏进度停在 100% 不消失
+  if (depth === 0 && report) {
+    report({
+      phase: 'done',
+      message: `资源安装完成（${installed.length} 个文件）`,
+      completed: 1,
+      total: 1,
+    });
+  }
   return { installed };
 }
 
