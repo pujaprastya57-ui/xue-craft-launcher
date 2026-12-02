@@ -81,7 +81,11 @@ function mergeVersionJson(parent, child) {
 async function resolveVersion(id, seen = new Set()) {
   if (seen.has(id)) throw new Error(`版本继承出现循环：${id}`);
   seen.add(id);
-  const json = await readLocalVersionJson(id);
+  let json = await readLocalVersionJson(id);
+  if (!json && seen.size > 1) {
+    // 继承链中的原版父版本清单可能因清理残留或外部迁移而缺失，从 Mojang 自动补全
+    json = await fetchVersionJson(id).catch(() => null);
+  }
   if (!json) throw new Error(`本地版本不存在：${id}`);
   if (!json.inheritsFrom) {
     const result = { ...json };

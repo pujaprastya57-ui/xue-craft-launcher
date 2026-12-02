@@ -43,19 +43,32 @@ function slugify(text) {
     .slice(0, 48) || 'modpack';
 }
 
-/** 解析版本对应的原版游戏版本与加载器 */
+/** 解析版本对应的原版游戏版本与加载器（不要求父版本清单存在） */
 async function versionContext(versionId) {
-  const resolved = await meta.resolveVersion(versionId);
-  const chain = resolved._inheritsChain || [versionId];
-  const gameVersion = chain[chain.length - 1];
-  const loader = /net\.fabricmc/.test(JSON.stringify(resolved.libraries || []))
+  const json = await meta.readLocalVersionJson(versionId);
+  if (!json) throw new Error(`本地版本不存在：${versionId}`);
+  // 加载器版本通过 inheritsFrom 指向原版版本号；父清单缺失时直接使用该版本号
+  let gameVersion = json.inheritsFrom || json.id || versionId;
+  const seen = new Set([versionId]);
+  let cursor = json;
+  while (cursor && cursor.inheritsFrom && !seen.has(cursor.inheritsFrom)) {
+    seen.add(cursor.inheritsFrom);
+    gameVersion = cursor.inheritsFrom;
+    const parent = await meta.readLocalVersionJson(cursor.inheritsFrom);
+    if (!parent) break;
+    cursor = parent;
+  }
+  const libraries = JSON.stringify(json.libraries || []);
+  const loader = /net\.fabricmc/.test(libraries)
     ? 'fabric'
-    : /net\.neoforged/.test(JSON.stringify(resolved.libraries || []))
+    : /net\.neoforged/.test(libraries)
       ? 'neoforge'
-      : /net\.minecraftforge/.test(JSON.stringify(resolved.libraries || []))
+      : /net\.minecraftforge/.test(libraries)
         ? 'forge'
-        : 'vanilla';
-  return { resolved, gameVersion, loader };
+        : /org\.quiltmc/.test(libraries)
+          ? 'quilt'
+          : 'vanilla';
+  return { gameVersion, loader, json };
 }
 
 async function downloadVersionFile(version, dest, report) {

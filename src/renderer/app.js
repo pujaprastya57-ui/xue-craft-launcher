@@ -1063,7 +1063,11 @@ function showShaderGate(data, query) {
       const known = loaders.length > 0;
       const supported = loaders.filter((item) => item.supported);
       const primary =
-        supported.find((item) => !item.installed) || supported[0] || loaders[0] || null;
+        supported.find((item) => !item.installed && item.installable) ||
+        supported.find((item) => !item.installed) ||
+        supported[0] ||
+        loaders[0] ||
+        null;
       const mismatch = known && !supported.length;
       const zh = latest.project ? window.XueCraftZh.knownFor(latest.project.slug, latest.project.title, 'shader') : null;
       const projectTitle = zh ? zh.zh : latest.project.title;
@@ -1080,7 +1084,7 @@ function showShaderGate(data, query) {
           ? ''
           : item.installable
             ? `<button class="ghost-btn slim" data-shader-install="${esc(item.key)}">在启动器安装</button>`
-            : '<span class="dep-meta">需手动安装</span>';
+            : `<span class="dep-meta">${item.supported ? '需手动安装' : '当前版本不匹配'}</span>`;
         return `
         <div class="dep-item ${item.supported ? '' : 'required'}">
           <div class="dep-icon">${item.icon ? `<img src="${esc(item.icon)}" alt="" loading="lazy" />` : '✦'}</div>
@@ -1132,7 +1136,7 @@ function showShaderGate(data, query) {
               : ''
           }
           <button class="primary-btn" id="shContinue">${
-            primary && primary.installed ? '继续安装光影' : '我已安装，继续安装光影'
+            supported.some((item) => item.installed) ? '继续安装光影' : '我已安装，继续安装光影'
           }</button>
         </div>
       </div>`);
