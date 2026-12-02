@@ -840,6 +840,329 @@ async function loadWorldOptions(versionId) {
   }
 }
 
+/* ---------------- 前置依赖 / 光影加载器引导 ---------------- */
+
+/** 当前安装目标版本的 MC 版本与加载器 */
+function depTargetContext(targetVersionId) {
+  const info = state.versions.find((v) => v.id === targetVersionId);
+  return {
+    gameVersion: info ? info.gameVersion || '' : '',
+    loader: info && ['fabric', 'forge', 'neoforge', 'quilt'].includes(info.loader) ? info.loader : '',
+  };
+}
+
+function depLoaderText(loaders) {
+  return (loaders || []).map((l) => window.XueCraftZh.loaderName(l)).join(' / ') || '未标注';
+}
+
+/** 递归渲染前置节点：必需标红、可选灰色、已安装绿色 */
+function renderDepNodes(nodes, level = 0) {
+  return nodes
+    .map((node) => {
+      const classes = ['dep-item', node.required ? 'required' : 'optional', node.installed ? 'installed' : ''];
+      const badge = node.installed
+        ? '<span class="dep-badge ok">已安装</span>'
+        : node.required
+          ? '<span class="dep-badge danger">必需</span>'
+          : '<span class="dep-badge muted-badge">可选</span>';
+      const children = node.children && node.children.length ? renderDepNodes(node.children, level + 1) : '';
+      return `
+      <div class="${classes.filter(Boolean).join(' ')}" style="margin-left:${Math.min(level, 5) * 18}px">
+        <div class="dep-icon">${node.icon ? `<img src="${esc(node.icon)}" alt="" loading="lazy" />` : '✦'}</div>
+        <div class="dep-main">
+          <div class="dep-title"><strong>${esc(node.title)}</strong>${badge}</div>
+          <span class="dep-meta">${esc(node.versionNumber || '未找到兼容版本')} · ${esc(depLoaderText(node.loaders))}</span>
+        </div>
+        <button class="ghost-btn slim" data-dep-url="${esc(node.url)}">打开下载页</button>
+      </div>${children}`;
+    })
+    .join('');
+}
+
+/** 为弹窗中的「打开下载页」按钮绑定外部浏览器跳转 */
+function bindDependencyLinks() {
+  $$('#modalRoot [data-dep-url]').forEach((btn) => {
+    btn.addEventListener('click', () => api.openExternal(btn.dataset.depUrl).catch(() => {}));
+  });
+}
+
+/** 依赖接口不可用时的降级弹窗：提示自行注意前置，不阻塞安装 */
+function showDependencyFailure(message) {
+  return new Promise((resolve) => {
+    openModal(`
+      <div class="modal">
+        <div class="modal-head">
+          <div style="flex:1"><h3>无法读取依赖信息</h3><p>${esc(message || 'Modrinth 接口暂时不可用')}</p></div>
+        </div>
+        <div class="dep-warning">请自行注意前置 Mod：缺少前置可能导致游戏崩溃或无法启动。现在仍可继续安装目标资源。</div>
+        <div class="modal-actions">
+          <button class="ghost-btn" id="depCancel">取消</button>
+          <button class="primary-btn" id="depContinue">仍然安装</button>
+        </div>
+      </div>`);
+    $('#depCancel').addEventListener('click', () => {
+      closeModal();
+      resolve({ proceed: false, installDependencies: true });
+    });
+    $('#depContinue').addEventListener('click', () => {
+      closeModal();
+      resolve({ proceed: true, installDependencies: true });
+    });
+  });
+}
+
+/** Mod 前置依赖弹窗：必需 / 可选分组、递归展示、已安装标记、跳转下载页 */
+function showModDependencyGate(payload, data, query) {
+  return new Promise((resolve) => {
+    let latest = data;
+    const finish = (result) => {
+      closeModal();
+      resolve(result);
+    };
+
+    /** 跳过前置前的二次风险确认 */
+    const confirmSkip = () => {
+      openModal(`
+        <div class="modal">
+          <div class="modal-head"><div style="flex:1"><h3>确定跳过前置？</h3></div></div>
+          <div class="dep-warning">缺少必需前置时，游戏可能直接崩溃、无法进入世界或出现方块 / 物品丢失。确认只安装目标 Mod 吗？</div>
+          <div class="modal-actions">
+            <button class="ghost-btn" id="skipBack">返回</button>
+            <button class="ghost-btn danger" id="skipConfirm">仍然跳过</button>
+          </div>
+        </div>`);
+      $('#skipBack').addEventListener('click', () => render());
+      $('#skipConfirm').addEventListener('click', () =>
+        finish({ proceed: true, installDependencies: false })
+      );
+    };
+
+    const render = () => {
+      const d = latest;
+      const required = d.required || [];
+      const optional = d.optional || [];
+      const missing = d.missingRequired || 0;
+      const noDeps = !required.length && !optional.length;
+      const banner = noDeps
+        ? '<div class="dep-ok">未发现前置依赖，可以直接安装。</div>'
+        : missing > 0
+          ? `<div class="dep-warning">缺少 ${missing} 个必需前置，不安装会导致游戏崩溃或无法启动。请先打开下列页面下载安装。</div>`
+          : required.length
+            ? '<div class="dep-ok">必需前置已全部安装，可以继续。</div>'
+            : '<div class="dep-ok">没有必需前置，以下为可选前置，可按需安装。</div>';
+
+      openModal(`
+        <div class="modal">
+          <div class="modal-head">
+            <div class="resource-icon">${d.project.icon ? `<img src="${esc(d.project.icon)}" alt="" loading="lazy" />` : '✦'}</div>
+            <div style="flex:1">
+              <h3>${esc(d.project.title)} · 前置依赖</h3>
+              <p>安装目标：Minecraft ${esc(d.mcVersion || '未指定')} · ${esc(d.loaderName || '原版')}</p>
+            </div>
+            <button class="icon-btn" id="depClose">×</button>
+          </div>
+          ${banner}
+          ${
+            required.length
+              ? `<div class="modal-section">
+                   <h4>必需前置（${required.length}）<button class="ghost-btn slim dep-refresh" id="depRefresh">重新检测已安装</button></h4>
+                   <div class="dep-list">${renderDepNodes(required)}</div>
+                 </div>`
+              : ''
+          }
+          ${
+            optional.length
+              ? `<div class="modal-section">
+                   <h4>可选前置（${optional.length}，不装也能运行）</h4>
+                   <div class="dep-list">${renderDepNodes(optional)}</div>
+                 </div>`
+              : ''
+          }
+          ${d.incompatibleCount ? `<div class="hint">另有 ${d.incompatibleCount} 个前置与当前游戏版本 / 加载器不兼容，已隐藏。</div>` : ''}
+          <div class="hint" style="margin-top:10px">安装完前置后，回到这里点击「重新检测已安装」；全部就绪后再继续安装目标 Mod。</div>
+          <div class="modal-actions">
+            <button class="ghost-btn" id="depCancel">取消</button>
+            <button class="ghost-btn danger" id="depSkip">跳过前置，仅安装目标 Mod</button>
+            <button class="primary-btn" id="depContinue">${
+              missing > 0 ? `继续安装（自动补齐 ${missing} 个必需前置）` : '继续安装目标 Mod'
+            }</button>
+          </div>
+        </div>`);
+
+      bindDependencyLinks();
+      $('#depClose').addEventListener('click', () => finish({ proceed: false }));
+      $('#depCancel').addEventListener('click', () => finish({ proceed: false }));
+      $('#depContinue').addEventListener('click', () => finish({ proceed: true, installDependencies: true }));
+      $('#depSkip').addEventListener('click', confirmSkip);
+
+      const refresh = $('#depRefresh');
+      if (refresh) {
+        refresh.addEventListener('click', async () => {
+          refresh.disabled = true;
+          refresh.textContent = '检测中…';
+          const fresh = await api.modrinth.dependencies(query).catch(() => null);
+          if (fresh && fresh.ok) {
+            latest = fresh;
+            render();
+          } else {
+            toast('无法重新读取依赖信息，请自行确认前置是否已安装', 'error', 5000);
+            refresh.disabled = false;
+            refresh.textContent = '重新检测已安装';
+          }
+        });
+      }
+    };
+
+    render();
+  });
+}
+
+/** 光影加载器弹窗：识别 Iris / Oculus / OptiFine 等，标注渲染引擎与兼容版本 */
+function showShaderGate(data) {
+  return new Promise((resolve) => {
+    const all = data.shaderLoaders || [];
+    const loaders = all.filter((item) => item.role === 'loader');
+    const renderers = all.filter((item) => item.role !== 'loader');
+    const known = loaders.length > 0;
+    const supported = loaders.filter((item) => item.supported);
+    const primary = supported[0] || loaders[0] || null;
+    const mismatch = known && !supported.length;
+
+    const itemHtml = (item) => {
+      const compat = item.supported
+        ? '<span class="dep-badge ok">兼容当前版本</span>'
+        : '<span class="dep-badge danger">与当前版本不匹配</span>';
+      const installed = item.installed
+        ? '<span class="dep-badge ok">已安装</span>'
+        : '<span class="dep-badge muted-badge">未安装</span>';
+      const versions = (item.gameVersions || []).slice(0, 8).join(', ');
+      return `
+        <div class="dep-item ${item.supported ? '' : 'required'}">
+          <div class="dep-icon">${item.icon ? `<img src="${esc(item.icon)}" alt="" loading="lazy" />` : '✦'}</div>
+          <div class="dep-main">
+            <div class="dep-title"><strong>${esc(item.name)}</strong>${compat}${installed}</div>
+            <span class="dep-meta">渲染引擎：${esc(item.engineNames.join(' / ') || '未知')}${
+              versions ? ` · 兼容版本：${esc(versions)}` : ''
+            }</span>
+          </div>
+          <button class="ghost-btn slim" data-dep-url="${esc(item.url)}">打开下载页</button>
+        </div>`;
+    };
+
+    openModal(`
+      <div class="modal">
+        <div class="modal-head">
+          <div class="resource-icon">${data.project.icon ? `<img src="${esc(data.project.icon)}" alt="" loading="lazy" />` : '✦'}</div>
+          <div style="flex:1">
+            <h3>${esc(data.project.title)} · 光影加载器</h3>
+            <p>该光影需要先安装对应光影加载器，否则游戏中无法启用光影。</p>
+          </div>
+          <button class="icon-btn" id="shClose">×</button>
+        </div>
+        ${
+          mismatch
+            ? `<div class="dep-warning">当前版本使用 ${esc(data.loaderName)}，与该光影要求的加载器不匹配。请改用上表标注「兼容当前版本」的加载器，或切换到对应渲染引擎的游戏版本后再安装。</div>`
+            : ''
+        }
+        ${
+          known
+            ? `<div class="modal-section"><h4>所需光影加载器</h4><div class="dep-list">${loaders
+                .map(itemHtml)
+                .join('')}</div></div>`
+            : '<div class="dep-warning">未能识别该光影要求的加载器。请自行确认已安装 Iris Shaders（Fabric / NeoForge）或 Oculus（Forge / NeoForge）。</div>'
+        }
+        ${
+          renderers.length
+            ? `<div class="modal-section"><h4>配套渲染优化（可选）</h4><div class="dep-list">${renderers
+                .map(itemHtml)
+                .join('')}</div></div>`
+            : ''
+        }
+        <div class="hint">先打开加载器下载页安装并重启游戏，再回到这里继续安装光影；光影文件会放入 shaderpacks 文件夹。</div>
+        <div class="modal-actions">
+          <button class="ghost-btn" id="shCancel">取消</button>
+          ${
+            primary
+              ? `<button class="ghost-btn" id="shOpen">打开 ${esc(primary.name)} 下载页</button>`
+              : ''
+          }
+          <button class="primary-btn" id="shContinue">我已安装，继续安装光影</button>
+        </div>
+      </div>`);
+
+    bindDependencyLinks();
+    const finish = (result) => {
+      closeModal();
+      resolve(result);
+    };
+    $('#shClose').addEventListener('click', () => finish({ proceed: false }));
+    $('#shCancel').addEventListener('click', () => finish({ proceed: false }));
+    $('#shContinue').addEventListener('click', () => finish({ proceed: true, installDependencies: true }));
+    const openBtn = $('#shOpen');
+    if (openBtn && primary) {
+      openBtn.addEventListener('click', () => api.openExternal(primary.url).catch(() => {}));
+    }
+  });
+}
+
+/**
+ * 安装前的前置引导入口。
+ * 返回 { proceed, installDependencies }：
+ *   proceed=false 表示用户取消安装；
+ *   installDependencies=false 表示用户明确选择跳过前置。
+ */
+async function runDependencyGate(payload, type) {
+  if (!['mod', 'shader'].includes(type)) return { proceed: true, installDependencies: true };
+
+  const target = payload.targetVersionId || '';
+  const ctx = depTargetContext(target);
+  const query = {
+    projectId: payload.projectId,
+    versionId: payload.versionId,
+    contentType: type,
+    targetVersionId: target,
+    gameVersion: ctx.gameVersion,
+    loader: payload.loader || ctx.loader,
+  };
+
+  openModal(`
+    <div class="modal">
+      <div class="modal-head"><div style="flex:1"><h3>正在检查${
+        type === 'shader' ? '光影加载器' : '前置依赖'
+      }…</h3><p>正在读取 Modrinth 依赖信息</p></div></div>
+      <div class="hint">多层依赖会逐层解析，可能需要几秒钟，请稍候。</div>
+    </div>`);
+
+  let data;
+  try {
+    data = await api.modrinth.dependencies(query);
+  } catch (err) {
+    data = { ok: false, message: friendlyError(err) };
+  }
+
+  if (!data || data.ok === false) return showDependencyFailure(data && data.message);
+
+  // 本地已装齐必需前置 / 已装好光影加载器时不再重复弹窗
+  if (type === 'mod' && data.kind === 'mod') {
+    const required = data.required || [];
+    if (!required.length && !(data.optional || []).length) return { proceed: true, installDependencies: true };
+    if (required.length && data.allRequiredInstalled) {
+      toast(`必需前置已全部安装（${required.length} 个），继续安装`, 'info');
+      return { proceed: true, installDependencies: true };
+    }
+  }
+  if (type === 'shader' && data.kind === 'shader') {
+    const supported = (data.shaderLoaders || []).filter((l) => l.role === 'loader' && l.supported);
+    if (supported.some((l) => l.installed)) {
+      toast('光影加载器已安装，继续安装光影', 'info');
+      return { proceed: true, installDependencies: true };
+    }
+  }
+
+  if (type === 'shader') return showShaderGate(data);
+  return showModDependencyGate(payload, data, query);
+}
+
 async function installFromModal() {
   const { project, versions, selectedVersionId } = state.modal;
   if (!project) return;
@@ -870,9 +1193,20 @@ async function installFromModal() {
       }
     }
   }
-  $('#mdInstall').disabled = true;
+  // 前置依赖 / 光影加载器引导：先引导装齐前置，再回来安装目标资源
+  if (type === 'mod' || type === 'shader') {
+    const gate = await runDependencyGate(payload, type);
+    if (!gate.proceed) {
+      openProjectModal(project.slug || project.id).catch(() => {});
+      return;
+    }
+    payload.installDependencies = gate.installDependencies !== false;
+  }
+
+  const installButton = $('#mdInstall');
+  if (installButton) installButton.disabled = true;
   if (!beginInstall(type === 'modpack' ? '安装整合包' : '安装资源')) {
-    $('#mdInstall').disabled = false;
+    if (installButton) installButton.disabled = false;
     return;
   }
   try {

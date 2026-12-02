@@ -14,6 +14,7 @@ const fabric = require('./loaders/fabric');
 const forge = require('./loaders/forge');
 const modrinthApi = require('./modrinth/api');
 const modrinthInstaller = require('./modrinth/installer');
+const modrinthDeps = require('./modrinth/dependencies');
 const translate = require('./translate');
 const updater = require('./updater');
 
@@ -273,6 +274,14 @@ function registerIpc(getWindow) {
   ipcMain.handle('modrinth:versions', (_e, { projectId, gameVersion, loader }) =>
     modrinthApi.getVersions(projectId, { gameVersion, loader })
   );
+  // 前置依赖 / 光影加载器引导：读取失败时返回 ok:false，由界面提示「自行注意前置」，不阻塞安装
+  ipcMain.handle('modrinth:dependencies', async (_e, payload) => {
+    try {
+      return await modrinthDeps.resolve(payload || {});
+    } catch (err) {
+      return { ok: false, message: err.message || String(err) };
+    }
+  });
   ipcMain.handle('modrinth:install', async (_e, payload) =>
     exclusive('安装 Modrinth 资源', async () => {
       const report = reporter('modrinth', 'Modrinth');

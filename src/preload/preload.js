@@ -51,6 +51,7 @@ contextBridge.exposeInMainWorld('xuecraft', {
     search: (options) => invoke('modrinth:search', options),
     project: (id) => invoke('modrinth:project', id),
     versions: (payload) => invoke('modrinth:versions', payload),
+    dependencies: (payload) => invoke('modrinth:dependencies', payload),
     install: (payload) => invoke('modrinth:install', payload),
     pickPackFile: () => invoke('modrinth:pickPackFile'),
     installPackFile: (filePath) => invoke('modrinth:installPackFile', filePath),

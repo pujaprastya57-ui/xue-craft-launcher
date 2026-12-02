@@ -1,12 +1,12 @@
 # xue Craft launcher
 
-当前最新版本：v1.6.10
+当前最新版本：v1.6.11
 
-> v1.6.2 及更早版本无法在线升级，请下载 v1.6.10 安装版覆盖安装一次；账号、存档与设置会自动保留。
+> v1.6.2 及更早版本无法在线升级，请下载 v1.6.11 安装版覆盖安装一次；账号、存档与设置会自动保留。
 
 基于 Electron 的第三方非官方 Minecraft Windows 启动器，提供微软正版账号登录、游戏版本管理、加载器安装、Modrinth 资源检索与整合包更新等功能。
 
-[下载最新发行版](https://github.com/pujaprastya57-ui/xue-craft-launcher/releases/latest) · [v1.6.10 发布说明](https://github.com/pujaprastya57-ui/xue-craft-launcher/releases/tag/v1.6.10) · [☕ 爱发电支持](https://ifdian.net/a/nxueingnb)
+[下载最新发行版](https://github.com/pujaprastya57-ui/xue-craft-launcher/releases/latest) · [v1.6.11 发布说明](https://github.com/pujaprastya57-ui/xue-craft-launcher/releases/tag/v1.6.11) · [☕ 爱发电支持](https://ifdian.net/a/nxueingnb)
 
 ## 功能
 
@@ -14,6 +14,7 @@
 - Minecraft 原版全版本下载、版本隔离与 Java 环境管理
 - Fabric、Forge、NeoForge 加载器安装
 - Modrinth Mod、整合包、资源包、光影与数据包检索，支持中文检索词；常见资源显示社区通用中文名称与中文简介，未收录资源保留英文原文，不调用在线翻译服务
+- 下载 Mod / 光影前自动解析 Modrinth 前置依赖与光影加载器，逐级引导安装，识别已安装前置并支持跳过
 - 首页可直接打开当前版本的 mods、shaderpacks、resourcepacks 文件夹
 - 拖入 `.mrpack` 整合包原地更新，保留存档、日志等用户数据
 - 官方源 5 秒无响应自动切换 BMCLAPI 镜像，已校验文件自动跳过
@@ -25,8 +26,8 @@
 
 ## 下载与使用
 
-- 安装版：`xueCraft-Setup-1.6.10.exe`，默认安装到 `<盘符>:\xclcore\xue Craft launcher`，数据在 `<盘符>:\xclcore\xueCraft`。
-- 便携版：`xueCraft-1.6.10-portable.exe`，数据保存在 exe 同级的 `xueCraft` 文件夹。
+- 安装版：`xueCraft-Setup-1.6.11.exe`，默认安装到 `<盘符>:\xclcore\xue Craft launcher`，数据在 `<盘符>:\xclcore\xueCraft`。
+- 便携版：`xueCraft-1.6.11-portable.exe`，数据保存在 exe 同级的 `xueCraft` 文件夹。
 - 覆盖安装与在线更新只替换程序文件，`minecraft` 与 `login` 数据全程保留；旧版数据首次启动时自动迁移。
 
 ### 在线更新

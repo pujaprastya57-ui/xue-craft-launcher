@@ -84,6 +84,8 @@ async function installContent({
   report,
   visited = new Set(),
   depth = 0,
+  // 用户在依赖引导弹窗中选择「跳过前置」时置为 false，只安装目标资源本身
+  installDependencies = true,
 }) {
   const { gameVersion, loader: targetLoader } = await versionContext(targetVersionId);
   const versions = versionId
@@ -119,8 +121,8 @@ async function installContent({
 
   const installed = [{ title: project.title, filename: file.filename, path: dest }];
 
-  // 自动安装必需的前置依赖（仅 Mod，最多深入 3 层）
-  if (contentType === 'mod' && depth < 3) {
+  // 自动安装必需的前置依赖（仅 Mod；用户在引导中跳过时不安装，最多深入 6 层）
+  if (contentType === 'mod' && installDependencies !== false && depth < 6) {
     const required = (chosen.dependencies || []).filter(
       (dep) => dep.dependency_type === 'required' && dep.project_id && !visited.has(dep.project_id)
     );
@@ -136,6 +138,7 @@ async function installContent({
           report,
           visited,
           depth: depth + 1,
+          installDependencies,
         });
         installed.push(...depResult.installed);
       } catch (err) {
