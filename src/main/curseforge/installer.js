@@ -56,8 +56,10 @@ async function resolveFileUrl(version) {
   let url = '';
   try {
     url = await api.resolveDownloadUrl(version.projectId, version.id);
-  } catch {
-    url = '';
+  } catch (err) {
+    // 只有「资源不存在 / 接口明确拒绝」才按未开放第三方下载处理；
+    // 网络、超时、限流、鉴权错误照实抛出，避免把镜像故障误报成作者限制下载
+    if (!err || (err.code !== 'not_found' && err.code !== 'http')) throw err;
   }
   if (!url) {
     throw new Error(
@@ -289,7 +291,7 @@ async function installModpackBuffer(zipBuffer, { report, packMeta = {} } = {}) {
   // 解析整合包内所有文件：先批量拿文件信息，拿不到下载地址时再单独换取
   const manifestFiles = Array.isArray(manifest.files) ? manifest.files : [];
   const fileIds = manifestFiles.map((item) => Number(item.fileID)).filter((n) => Number.isFinite(n));
-  const fileInfos = fileIds.length ? await api.getFiles(fileIds).catch(() => []) : [];
+  const fileInfos = fileIds.length ? await api.getFiles(fileIds) : [];
   const infoByFileId = new Map(fileInfos.map((version) => [version.id, version]));
 
   const queue = new DownloadQueue({ concurrency: 8, useMirror: false, phase: 'pack-files' });
@@ -304,7 +306,13 @@ async function installModpackBuffer(zipBuffer, { report, packMeta = {} } = {}) {
     let file = api.primaryFile(info);
     let url = file && file.url;
     if (!url) {
-      url = await api.resolveDownloadUrl(item.projectID, item.fileID).catch(() => '');
+      try {
+        url = await api.resolveDownloadUrl(item.projectID, item.fileID);
+      } catch (err) {
+        // 与单个资源安装保持一致：只有资源不存在 / 接口拒绝才跳过，网络类错误直接中止
+        if (!err || (err.code !== 'not_found' && err.code !== 'http')) throw err;
+        url = '';
+      }
       file = file || {
         filename: info.file_name,
         size: 0,

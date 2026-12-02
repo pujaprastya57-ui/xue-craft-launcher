@@ -42,7 +42,8 @@ const DEFAULT_CONFIG = {
   language: 'zh-CN',
   // 微软 OAuth 客户端 ID；官方启动器 ID 在部分环境下不可用时会自动回退到公共客户端
   msClientId: '00000000402b5328',
-  // CurseForge v1 API Key（申请地址：https://console.curseforge.com/ → API Keys）
+  // CurseForge v1 API Key（可选；申请地址：https://console.curseforge.com/ → API Keys）
+  // 留空时自动使用社区镜像 MCIM，填写后走官方线路
   // 也可通过环境变量 CURSEFORGE_API_KEY 提供，环境变量优先级低于此配置
   curseforgeApiKey: '',
 };

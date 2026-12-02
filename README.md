@@ -36,7 +36,7 @@
 
 「设置 → 启动器更新」可手动检测，默认启动时自动检测。更新包只包含 `app.asar`（约 0.2 MB），不会修改游戏与登录数据。在线更新失败时可从官网下载增量更新包，在「设置 → 启动器更新 → 导入更新包」中导入。便携版请下载完整安装包。
 
-CurseForge 资源需要在「设置 → CurseForge API Key」填写自己的 Key（申请地址：`https://console.curseforge.com/` → API Keys），也可通过环境变量 `CURSEFORGE_API_KEY` 提供。
+CurseForge 未配置 Key 时自动使用社区镜像 MCIM（`mod.mcimirror.top`）检索与下载，无需 Key；在「设置 → CurseForge API Key」填写自己的 Key（申请地址：`https://console.curseforge.com/` → API Keys）后切换为官方线路，也可通过环境变量 `CURSEFORGE_API_KEY` 提供。
 
 ## 本地开发
 

@@ -16,7 +16,7 @@ const APP_VERSION = (() => {
     return '1.0.0';
   }
 })();
-const USER_AGENT = `xueCraftLauncher/${APP_VERSION} (third-party Minecraft launcher)`;
+const USER_AGENT = `xueCraftLauncher/${APP_VERSION}`;
 const MIRROR_HOST = 'https://bmclapi2.bangbang93.com';
 // 官方源 5 秒内没有响应（连不上或拿不到响应头）就自动改用镜像源
 const OFFICIAL_RESPONSE_TIMEOUT = 5000;

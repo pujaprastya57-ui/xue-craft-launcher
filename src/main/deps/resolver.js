@@ -55,9 +55,20 @@ function normalizeType(type) {
 
 function isVersionCompatible(version, gameVersion, loader) {
   if (!version) return false;
-  if (gameVersion && !(version.gameVersions || []).includes(gameVersion)) return false;
+  // 兼容两种归一化命名：Modrinth 用 camelCase，CurseForge 用 snake_case
+  const gameVersions = version.gameVersions || version.game_versions || [];
+  if (gameVersion && !gameVersions.includes(gameVersion)) return false;
   if (loader && !(version.loaders || []).includes(loader)) return false;
   return true;
+}
+
+/** 只有“确实不存在”才算缺失；网络 / 超时 / 限流 / 鉴权 / 服务端错误属于查询失败 */
+function isLookupFailure(err) {
+  return Boolean(err) && err.code !== 'not_found';
+}
+
+function errorText(err) {
+  return (err && (err.message || String(err))) || '未知错误';
 }
 
 /**
@@ -90,7 +101,11 @@ async function walkDependencies(version, options = {}) {
     if (visited.has(projectId)) continue;
     visited.add(projectId);
 
-    const project = await adapter.getProject(projectId).catch(() => null);
+    let projectError = null;
+    const project = await adapter.getProject(projectId).catch((err) => {
+      projectError = err;
+      return null;
+    });
 
     // 嵌入式依赖：作者已经把前置打包进本体，只需告知用户，不需要安装
     if (type === 'embedded') {
@@ -121,25 +136,41 @@ async function walkDependencies(version, options = {}) {
     }
 
     // 优先使用作者指定的版本；没有指定时按当前 MC 版本与加载器挑最新兼容版本
-    let chosen = dep.versionId
-      ? await adapter.getVersion(projectId, dep.versionId).catch(() => null)
-      : null;
+    let versionLookupError = null;
+    let chosen = null;
+    if (dep.versionId) {
+      chosen = await adapter.getVersion(projectId, dep.versionId).catch((err) => {
+        versionLookupError = err;
+        return null;
+      });
+    }
     const pinned = Boolean(chosen);
     if (!chosen && project) {
       const versions = await adapter
         .getVersions(projectId, { gameVersion, loader })
-        .catch(() => []);
-      chosen = adapter.pickVersion(versions, gameVersion, loader);
+        .catch((err) => {
+          versionLookupError = err;
+          return [];
+        });
+      chosen = adapter.pickVersion(versions, gameVersion, loader) || null;
+      // 钉死版本查询失败但回退列表拿到了可用版本时，不保留错误
+      if (chosen) versionLookupError = null;
     }
+    // 查询失败 ≠ 资源不存在：把错误信息带到节点上，避免误报“已下架/缺失”
+    const lookupFailure = [versionLookupError, projectError].find(isLookupFailure) || null;
+    const lookupError = lookupFailure ? errorText(lookupFailure) : '';
 
     if (!project && !chosen) {
+      const failed = Boolean(lookupError);
       // 依赖数据缺失：展示占位节点，提示用户自行核对，不阻断下载
       const missingNode = {
         projectId,
         slug: projectId,
-        title: dep.fileName || `未知前置（ID ${projectId}）`,
+        title: dep.fileName || (failed ? `前置 ${projectId}（查询失败）` : `未知前置（ID ${projectId}）`),
         icon: '',
-        description: '平台未返回该项目信息，可能已下架、被隐藏或接口权限不足。',
+        description: failed
+          ? `依赖信息查询失败：${lookupError}。可稍后重试或手动核对。`
+          : '平台未返回该项目信息，可能已下架、被隐藏或接口权限不足。',
         projectType: 'mod',
         dependencyType: type,
         required: type === 'required',
@@ -154,21 +185,25 @@ async function walkDependencies(version, options = {}) {
         pinned: false,
         url: '',
         children: [],
-        missing: true,
+        missing: !failed,
+        lookupError,
         downloadAvailable: false,
       };
       (type === 'required' ? result.required : type === 'tool' ? result.tools : result.optional).push(
         missingNode
       );
-      result.warnings.push(`前置 ${dep.fileName || projectId} 的信息不完整，请自行到平台核对。`);
+      if (!failed) {
+        result.warnings.push(`前置 ${dep.fileName || projectId} 的信息不完整，请自行到平台核对。`);
+      }
       continue;
     }
 
     const compatible = chosen
       ? (adapter.isCompatible || isVersionCompatible)(chosen, gameVersion, loader)
       : false;
-    // 与当前版本不兼容且不是作者钉死的版本时隐藏，只计数（与 Modrinth 现有策略一致）
-    if (!compatible && !pinned) {
+    // 与当前版本不兼容且不是作者钉死的版本时隐藏，只计数（与 Modrinth 现有策略一致）；
+    // 版本信息查询失败时无法判断兼容性，保留节点并标注错误
+    if (!compatible && !pinned && !lookupError) {
       result.incompatible += 1;
       continue;
     }
@@ -194,6 +229,7 @@ async function walkDependencies(version, options = {}) {
       fileUrl: (file && file.url) || '',
       compatible,
       pinned,
+      lookupError,
       url: project ? adapter.pageOf(project, { versionId: chosen ? chosen.id : '' }) : '',
       children: [],
       missing: false,

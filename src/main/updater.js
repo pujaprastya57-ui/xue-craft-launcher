@@ -686,15 +686,12 @@ async function prepareUpdatePackage(filePath) {
   const dir = await createPendingRun();
   const asarPath = await extractPayload(dir, filePath);
   const info = await ofs.promises.stat(asarPath);
-  if (info.size < 1024 * 1024) throw new Error('更新包内容异常：app.asar 文件过小');
+  // 本启动器的 app.asar 约 0.6MB，阈值过大会误判为损坏
+  if (info.size < 64 * 1024) throw new Error('更新包内容异常：app.asar 文件过小');
 
-  let version = readAsarVersion(asarPath);
-  if (!version) {
-    const matched = path.basename(filePath).match(/(\d+\.\d+\.\d+)/);
-    version = matched ? matched[1] : '';
-  }
+  const version = readAsarVersion(asarPath);
   if (!/^\d+\.\d+\.\d+$/.test(version)) {
-    throw new Error('无法识别更新包版本，请从官网重新下载');
+    throw new Error('更新包内容异常：无法读取 app.asar 版本，请重新下载');
   }
 
   const current = currentVersion();

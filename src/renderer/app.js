@@ -37,7 +37,7 @@ const state = {
     offset: 0,
     loading: false,
   },
-  cfStatus: { configured: false, source: '' },
+  cfStatus: { configured: false, source: '', line: 'mirror' },
   modal: { source: 'modrinth', projectId: '', project: null, versions: [], selectedVersionId: '' },
 };
 
@@ -268,7 +268,7 @@ async function init() {
     try {
       state.cfStatus = await api.curseforge.status();
     } catch {
-      state.cfStatus = { configured: false, source: '' };
+      state.cfStatus = { configured: false, source: '', line: 'mirror' };
     }
     renderSourceStatus();
     searchModrinth(true);
@@ -640,15 +640,18 @@ function renderSourceStatus() {
   const hint = $('#sourceHint');
   if (!hint) return;
   hint.textContent = state.cfStatus && state.cfStatus.configured
-    ? '两个来源独立检索，可同时勾选并行搜索；CurseForge API Key 已配置。'
-    : '两个来源独立检索，可同时勾选并行搜索；CurseForge 需要先在设置中填写 API Key。';
+    ? '两个来源独立检索，可同时勾选并行搜索；CurseForge 使用官方线路（已配置 API Key）。'
+    : '两个来源独立检索，可同时勾选并行搜索；CurseForge 未配置 Key，将自动使用社区镜像（MCIM）。';
 }
 
 function refreshSourceHint(zh) {
   const hint = $('#modrinthHint');
   if (!hint) return;
   const sources = selectedSources();
-  const labels = sources.map((source) => (source === 'curseforge' ? 'CurseForge' : 'Modrinth'));
+  const labels = sources.map((source) => {
+    if (source !== 'curseforge') return 'Modrinth';
+    return state.cfStatus && state.cfStatus.line === 'mirror' ? 'CurseForge（镜像）' : 'CurseForge';
+  });
   const zhPart = zh && zh.changed ? `已将中文关键词转换为：${zh.query}。` : '';
   hint.textContent = `${zhPart}正在检索：${labels.join(' + ') || '未选择来源'}。常见资源显示社区通用中文名称与中文简介，未收录的保留作者英文原文。`;
 }
@@ -798,21 +801,25 @@ function renderModrinth() {
   if (errorBox) {
     const rows = ['modrinth', 'curseforge']
       .filter((source) => m.sources[source] && m.errors[source])
-      .map(
-        (source) => `
+      .map((source) => {
+        // Key 未配置/无效，或镜像线路异常时，给出去设置页切回官方线路的入口
+        const needsKey =
+          source === 'curseforge' && /API Key|镜像.*(超时|网络|不可用|限流|拒绝)/.test(String(m.errors[source] || ''));
+        return `
         <div class="source-error">
           <span class="tag">${source === 'curseforge' ? 'CurseForge' : 'Modrinth'}</span>
           <span>${esc(m.errors[source])}</span>
+          ${needsKey ? '<button class="ghost-btn slim" data-open-cf-settings>去设置</button>' : ''}
           <button class="ghost-btn slim" data-retry-source="${source}">重试</button>
-        </div>`
-      );
+        </div>`;
+      });
     errorBox.innerHTML = rows.join('');
   }
   if (!m.hits.length) {
     const chineseQuery = /[\u4e00-\u9fff]/.test(m.query);
     const failed = Object.values(m.errors).some(Boolean);
     list.innerHTML = failed
-      ? '<div class="empty">当前来源检索失败，可检查网络、筛选条件或 CurseForge API Key 后重试。</div>'
+      ? '<div class="empty">当前来源检索失败，可检查网络、筛选条件，或在设置中更换 CurseForge 线路后重试。</div>'
       : chineseQuery
         ? '<div class="empty">没有找到匹配资源。可尝试常见中文关键词，如「优化」「机械动力」「光影」「暮色森林」。</div>'
         : '<div class="empty">没有找到资源，试试更换筛选条件。</div>';
@@ -1373,18 +1380,22 @@ function showCurseForgeDependencyGate(payload, data, query) {
       const title = zh ? zh.zh : node.title;
       const badge = node.installed
         ? '<span class="dep-badge ok">已安装</span>'
+        : node.lookupError
+          ? '<span class="dep-badge danger">查询失败</span>'
+          : node.missing
+            ? '<span class="dep-badge danger">信息缺失</span>'
+            : '<span class="dep-badge muted-badge">未安装</span>';
+      const meta = node.lookupError
+        ? `依赖信息查询失败：${node.lookupError}，可稍后重试或手动核对`
         : node.missing
-          ? '<span class="dep-badge danger">信息缺失</span>'
-          : '<span class="dep-badge muted-badge">未安装</span>';
-      const meta = node.missing
-        ? 'CurseForge 未返回该项目信息，可能已下架或接口受限，请自行核对'
-        : `${node.fileName || node.versionNumber || '未找到兼容文件'}${
-            node.downloadAvailable === false ? ' · 文件未开放第三方下载' : ''
-          }`;
-      // 信息缺失的前置也给出 CurseForge 搜索页，方便用户自行核对，但不自动下载
+          ? 'CurseForge 未返回该项目信息，可能已下架或接口受限，请自行核对'
+          : `${node.fileName || node.versionNumber || '未找到兼容文件'}${
+              node.downloadAvailable === false ? ' · 文件未开放第三方下载' : ''
+            }`;
+      // 信息缺失 / 查询失败的前置也给出 CurseForge 搜索页，方便用户自行核对，但不自动下载
       const openUrl =
         node.url ||
-        (node.missing
+        (node.missing || node.lookupError
           ? `https://www.curseforge.com/minecraft/search?search=${encodeURIComponent(
               node.fileName || node.title || node.projectId
             )}`
@@ -1411,21 +1422,30 @@ function showCurseForgeDependencyGate(payload, data, query) {
       const optional = d.optional || [];
       const tools = d.tools || [];
       const embedded = d.embedded || [];
+      const failed = required.filter((node) => node.lookupError && !node.installed);
       const missing = required.filter((node) => node.missing && !node.installed);
-      const notInstalled = required.filter((node) => !node.installed && !node.missing);
+      const notInstalled = required.filter(
+        (node) => !node.installed && !node.missing && !node.lookupError
+      );
       const noDeps = !required.length && !optional.length && !tools.length && !embedded.length;
       const zh = window.XueCraftZh.knownFor(d.project.slug, d.project.title, d.project.type || 'mod');
       const projectTitle = zh ? zh.zh : d.project.title;
 
       const banner = noDeps
         ? '<div class="dep-ok">未发现前置依赖，可以直接安装。</div>'
-        : missing.length
-          ? `<div class="dep-warning">有 ${missing.length} 个必需前置无法从 CurseForge 读取到信息（可能已下架或被隐藏）。这不会阻止下载，但请自行确认前置是否齐全，缺少必需前置会导致游戏崩溃。</div>`
-          : notInstalled.length
-            ? `<div class="dep-warning">缺少 ${notInstalled.length} 个必需前置（Required）。缺少必需前置会导致游戏崩溃或无法进入世界，请先到 CurseForge 页面安装。</div>`
-            : required.length
-              ? '<div class="dep-ok">必需前置均已安装，可以继续。</div>'
-              : '<div class="dep-ok">没有必需前置，以下为可选 / 工具依赖。</div>';
+        : failed.length
+          ? `<div class="dep-warning">有 ${failed.length} 个必需前置查询失败（网络或镜像线路异常），暂时无法确认是否需要安装，例如：${esc(
+              failed[0].lookupError
+            )}。可稍后重试或手动核对，不阻断下载。${
+              missing.length ? `另有 ${missing.length} 个前置信息缺失。` : ''
+            }</div>`
+          : missing.length
+            ? `<div class="dep-warning">有 ${missing.length} 个必需前置无法从 CurseForge 读取到信息（可能已下架或被隐藏）。这不会阻止下载，但请自行确认前置是否齐全，缺少必需前置会导致游戏崩溃。</div>`
+            : notInstalled.length
+              ? `<div class="dep-warning">缺少 ${notInstalled.length} 个必需前置（Required）。缺少必需前置会导致游戏崩溃或无法进入世界，请先到 CurseForge 页面安装。</div>`
+              : required.length
+                ? '<div class="dep-ok">必需前置均已安装，可以继续。</div>'
+                : '<div class="dep-ok">没有必需前置，以下为可选 / 工具依赖。</div>';
 
       openModal(`
         <div class="modal">
@@ -2065,7 +2085,11 @@ async function saveSettings() {
     try {
       state.cfStatus = await api.curseforge.status();
     } catch {
-      state.cfStatus = { configured: Boolean(patch.curseforgeApiKey), source: '' };
+      state.cfStatus = {
+        configured: Boolean(patch.curseforgeApiKey),
+        source: '',
+        line: patch.curseforgeApiKey ? 'official' : 'mirror',
+      };
     }
     renderSourceStatus();
     renderSettingsValues();
@@ -2076,25 +2100,28 @@ async function saveSettings() {
   }
 }
 
-/** 测试 CurseForge API Key：先把输入框里的 Key 保存到配置，再请求官方接口验证 */
+/** 测试 CurseForge 连接：填了 Key 验证官方线路，留空则验证镜像线路 */
 async function testCfApiKey() {
   const btn = $('#btnTestCfKey');
   const statusEl = $('#cfKeyStatus');
   const key = $('#setCfApiKey').value.trim();
-  if (!key && !(state.cfStatus && state.cfStatus.configured)) {
-    statusEl.textContent = '请先填写 CurseForge API Key（申请地址：console.curseforge.com）。';
-    return;
-  }
+  const previousKey = (state.config && state.config.curseforgeApiKey) || '';
   btn.disabled = true;
   statusEl.textContent = '正在测试 CurseForge 连接…';
   try {
     if (key) state.config = await api.config.save({ curseforgeApiKey: key });
     const result = await api.curseforge.test();
+    // 仅当明确判定 Key 无效时还原，网络波动导致的测试失败不动用户填写的 Key
+    if (key && previousKey !== key && result && result.code === 'unauthorized') {
+      state.config = await api.config.save({ curseforgeApiKey: previousKey });
+      $('#setCfApiKey').value = previousKey;
+    }
     state.cfStatus = await api.curseforge.status().catch(() => state.cfStatus);
     renderSourceStatus();
     if (result && result.ok) {
-      statusEl.textContent = `连接成功：${result.name || 'Minecraft'}`;
-      toast('CurseForge API Key 可用', 'success');
+      const lineName = result.line === 'mirror' ? '社区镜像（MCIM）' : '官方线路';
+      statusEl.textContent = `连接成功：${lineName}`;
+      toast(`CurseForge ${lineName}可用`, 'success');
     } else {
       statusEl.textContent = (result && result.message) || '测试失败';
       toast(`CurseForge 测试失败：${(result && result.message) || '未知错误'}`, 'error', 6500);
@@ -2362,7 +2389,7 @@ function bindEvents() {
         return;
       }
       if (source === 'curseforge' && box.checked && !state.cfStatus.configured) {
-        toast('CurseForge 需要先在「设置」中填写 API Key，本次搜索会显示对应错误提示', 'info', 5200);
+        toast('未配置 CurseForge API Key，将自动使用社区镜像检索；可在「设置」填写 Key 切换官方线路', 'info', 5200);
       }
       searchModrinth(true);
     });
@@ -2392,6 +2419,15 @@ function bindEvents() {
 
   // 单个来源失败时只重试失败来源，不影响另一来源已经展示的结果
   $('#modrinthSourceErrors').addEventListener('click', (e) => {
+    if (e.target.closest('[data-open-cf-settings]')) {
+      switchView('settings');
+      const input = $('#setCfApiKey');
+      if (input) {
+        input.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        input.focus();
+      }
+      return;
+    }
     const btn = e.target.closest('[data-retry-source]');
     if (!btn) return;
     const source = btn.dataset.retrySource;

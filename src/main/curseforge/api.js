@@ -10,15 +10,33 @@
  * Key 的申请地址：https://console.curseforge.com/ → API Keys。
  * Key 只在主进程读取并发起请求；渲染进程只负责在设置页回填 / 修改该字段。
  *
+ * 线路策略：
+ *   - 填写了 Key：使用官方线路 api.curseforge.com；
+ *   - 未填写 Key：自动降级到社区镜像 MCIM（mod.mcimirror.top），无需 Key，
+ *     接口路径 / 响应结构与官方一致，下载地址会同步改写到镜像。
+ *   镜像为社区服务，可用性不受本启动器控制；填写自己的 Key 可切回官方线路。
+ *
  * 说明：CurseForge 与 Modrinth 的数据完全独立，本模块不会把 CurseForge 的
  * 项目 ID / 文件 ID 映射到 Modrinth，也不会复用 Modrinth 的缓存与哈希。
  */
 
 const paths = require('../core/paths');
 
-const API = 'https://api.curseforge.com/v1';
+const OFFICIAL_API = 'https://api.curseforge.com/v1';
+// 未配置 API Key 时自动降级到社区镜像（MCIM），接口路径与响应结构与官方一致
+const MIRROR_API = 'https://mod.mcimirror.top/curseforge/v1';
+const MIRROR_CDN = 'https://mod.mcimirror.top';
+const API = OFFICIAL_API;
 const GAME_ID = 432; // Minecraft
-const USER_AGENT = 'xueCraftLauncher/1.0.0 (Minecraft Launcher)';
+// MCIM 建议 UA 格式为「名称/版本号」：名称固定，版本号随发布自动更新
+const APP_VERSION = (() => {
+  try {
+    return String(require('../../../package.json').version || '1.0.0');
+  } catch {
+    return '1.0.0';
+  }
+})();
+const USER_AGENT = `xueCraftLauncher/${APP_VERSION}`;
 const DEFAULT_TIMEOUT = 20000;
 
 /** 资源类型 → CurseForge classId */
@@ -74,18 +92,48 @@ function resolveApiKey() {
   return { key: '', source: '' };
 }
 
-/** 当前是否已配置 API Key（不发送网络请求） */
+/** 当前线路：配置了 Key 走官方，否则自动降级到镜像（镜像无需 Key） */
+function activeLine(key) {
+  return key ? 'official' : 'mirror';
+}
+
+function lineLabel(line) {
+  return line === 'mirror' ? 'CurseForge 镜像' : 'CurseForge';
+}
+
+/** 当前是否已配置 API Key（不发送网络请求）；line 表示实际使用的线路 */
 function status() {
   const { key, source } = resolveApiKey();
-  return { configured: Boolean(key), source };
+  return { configured: Boolean(key), source, line: activeLine(key) };
+}
+
+/** 镜像模式下把官方 CDN 地址改写到镜像；mediafilez 按 MCIM 要求保持原样 */
+function mirrorDownloadUrl(url) {
+  const value = String(url || '');
+  if (!value) return value;
+  try {
+    const u = new URL(value);
+    if (u.hostname === 'edge.forgecdn.net') {
+      return MIRROR_CDN + u.pathname + u.search;
+    }
+  } catch {
+    // 非法地址原样返回，交给下载层报错
+  }
+  return value;
+}
+
+/** 当前线路下实际使用的下载地址 */
+function downloadUrlFor(url) {
+  const { key } = resolveApiKey();
+  return key ? String(url || '') : mirrorDownloadUrl(url);
 }
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function buildUrl(pathname, params) {
-  const url = new URL(API + pathname);
+function buildUrl(base, pathname, params) {
+  const url = new URL(base.replace(/\/$/, '') + pathname);
   if (params) {
     for (const [key, value] of Object.entries(params)) {
       if (value !== undefined && value !== null && value !== '') url.searchParams.set(key, String(value));
@@ -94,7 +142,8 @@ function buildUrl(pathname, params) {
   return url.toString();
 }
 
-function errorFromResponse(statusCode, bodyText) {
+function errorFromResponse(statusCode, bodyText, line = 'official') {
+  const label = lineLabel(line);
   let detail = '';
   try {
     const parsed = JSON.parse(bodyText);
@@ -104,46 +153,48 @@ function errorFromResponse(statusCode, bodyText) {
   }
   if (statusCode === 401 || statusCode === 403) {
     return new CurseForgeError(
-      `CurseForge API Key 无效或没有权限（HTTP ${statusCode}），请在设置中检查 Key${detail}`,
+      line === 'mirror'
+        ? `CurseForge 镜像拒绝请求（HTTP ${statusCode}），请稍后重试，或在设置中填写自己的 API Key 改用官方线路${detail}`
+        : `CurseForge API Key 无效或没有权限（HTTP ${statusCode}），请在设置中检查 Key${detail}`,
       'unauthorized',
-      { status: statusCode }
+      { status: statusCode, line }
     );
   }
   if (statusCode === 404) {
-    return new CurseForgeError(`CurseForge 资源不存在或已下架（HTTP 404）${detail}`, 'not_found', {
+    return new CurseForgeError(`${label}资源不存在或已下架（HTTP 404）${detail}`, 'not_found', {
       status: statusCode,
+      line,
     });
   }
   if (statusCode === 429) {
-    return new CurseForgeError('CurseForge 请求过于频繁（触发限流），请稍后再试', 'rate_limit', {
+    return new CurseForgeError(`${label}请求过于频繁（触发限流），请稍后再试`, 'rate_limit', {
       status: statusCode,
+      line,
     });
   }
   if (statusCode >= 500) {
-    return new CurseForgeError(`CurseForge 服务暂时不可用（HTTP ${statusCode}）${detail}`, 'server', {
+    return new CurseForgeError(`${label}服务暂时不可用（HTTP ${statusCode}）${detail}`, 'server', {
       status: statusCode,
+      line,
     });
   }
-  return new CurseForgeError(`CurseForge 请求失败（HTTP ${statusCode}）${detail}`, 'http', {
+  return new CurseForgeError(`${label}请求失败（HTTP ${statusCode}）${detail}`, 'http', {
     status: statusCode,
+    line,
   });
 }
 
 /**
  * 发起一次 CurseForge 请求。
- * - 401/403 → API Key 无效；404 → 资源不存在；429 → 限流；
+ * - 有 Key 走官方线路；未配置 Key 时自动使用社区镜像（MCIM），无需 Key；
+ * - 401/403 → 鉴权失败；404 → 资源不存在；429 → 限流；
  * - 429 / 5xx / 超时会自动重试（最多 retries 次），限流优先遵循 Retry-After。
  */
 async function request(pathname, { params, method = 'GET', body, retries = 2, timeout = DEFAULT_TIMEOUT } = {}) {
   const { key } = resolveApiKey();
-  if (!key) {
-    throw new CurseForgeError(
-      '未配置 CurseForge API Key。请在「设置 → CurseForge API Key」填写（申请地址 console.curseforge.com），或设置环境变量 CURSEFORGE_API_KEY。',
-      'missing_key'
-    );
-  }
-
-  const url = buildUrl(pathname, params);
+  const line = activeLine(key);
+  const label = lineLabel(line);
+  const url = buildUrl(line === 'official' ? OFFICIAL_API : MIRROR_API, pathname, params);
   let lastError = null;
   for (let attempt = 0; attempt <= retries; attempt++) {
     const controller = new AbortController();
@@ -155,15 +206,15 @@ async function request(pathname, { params, method = 'GET', body, retries = 2, ti
         headers: {
           'User-Agent': USER_AGENT,
           Accept: 'application/json',
-          'x-api-key': key,
+          ...(key ? { 'x-api-key': key } : {}),
           ...(body ? { 'Content-Type': 'application/json' } : {}),
         },
         ...(body ? { body: JSON.stringify(body) } : {}),
       });
       const text = await res.text();
       if (!res.ok) {
-        const error = errorFromResponse(res.status, text);
-        // 限流与服务端错误允许重试；Key 无效 / 404 直接抛出
+        const error = errorFromResponse(res.status, text, line);
+        // 限流与服务端错误允许重试；鉴权失败 / 404 直接抛出
         if (error.code !== 'rate_limit' && error.code !== 'server') throw error;
         lastError = error;
         if (attempt < retries) {
@@ -177,11 +228,12 @@ async function request(pathname, { params, method = 'GET', body, retries = 2, ti
     } catch (err) {
       if (err instanceof CurseForgeError) throw err;
       if (err && err.name === 'AbortError') {
-        lastError = new CurseForgeError('CurseForge 请求超时，请检查网络后重试', 'timeout');
+        lastError = new CurseForgeError(`${label}请求超时，请检查网络后重试`, 'timeout', { line });
       } else {
         lastError = new CurseForgeError(
-          `无法连接 CurseForge（网络错误）：${(err && err.message) || err}`,
-          'network'
+          `无法连接${label}（网络错误）：${(err && err.message) || err}`,
+          'network',
+          { line }
         );
       }
       if (attempt < retries) {
@@ -193,7 +245,7 @@ async function request(pathname, { params, method = 'GET', body, retries = 2, ti
       clearTimeout(timer);
     }
   }
-  throw lastError || new CurseForgeError('CurseForge 请求失败', 'unknown');
+  throw lastError || new CurseForgeError(`${label}请求失败`, 'unknown', { line });
 }
 
 /* ---------------- 数据归一化 ---------------- */
@@ -236,7 +288,7 @@ function fileSha1(file) {
 function normalizeVersion(file) {
   const { gameVersions, loaders } = parseFileVersions(file || {});
   const sha1 = fileSha1(file || {});
-  const downloadUrl = (file && file.downloadUrl) || '';
+  const downloadUrl = downloadUrlFor(file && file.downloadUrl);
   return {
     id: String(file.id),
     projectId: String(file.modId),
@@ -405,12 +457,12 @@ async function getFiles(fileIds) {
   return out;
 }
 
-/** 文件未直接给出 downloadUrl 时，向官方接口换取下载地址 */
+/** 文件未直接给出 downloadUrl 时，向接口换取下载地址（镜像模式下自动改写 CDN 域名） */
 async function resolveDownloadUrl(projectId, fileId) {
   const data = await request(
     `/mods/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}/download-url`
   );
-  return String(data.data || '');
+  return downloadUrlFor(data.data);
 }
 
 /** 取主文件；downloadUrl 为空时返回 null，由安装层给出「未开放第三方下载」提示 */
@@ -418,17 +470,17 @@ function primaryFile(version) {
   return (version && version.files && version.files[0]) || null;
 }
 
-/** 连通性与 Key 校验：失败时抛出带 code 的 CurseForgeError */
+/** 连通性校验：有 Key 验证官方线路，无 Key 验证镜像线路；镜像未实现 games 接口，统一用搜索探活 */
 async function test() {
   const st = status();
-  if (!st.configured) {
-    return { ok: false, code: 'missing_key', message: '未配置 CurseForge API Key' };
-  }
   try {
-    const data = await request(`/games/${GAME_ID}`, { retries: 0 });
-    return { ok: true, name: (data.data && data.data.name) || 'Minecraft' };
+    const data = await request('/mods/search', {
+      params: { gameId: GAME_ID, classId: CLASS_ID.mod, index: 0, pageSize: 1 },
+      retries: 0,
+    });
+    return { ok: true, name: 'Minecraft', total: Number((data.pagination || {}).totalCount) || 0, line: st.line };
   } catch (err) {
-    return { ok: false, code: err.code || 'unknown', message: err.message || String(err) };
+    return { ok: false, code: err.code || 'unknown', message: err.message || String(err), line: st.line };
   }
 }
 
