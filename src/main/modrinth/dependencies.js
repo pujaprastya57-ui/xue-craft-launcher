@@ -280,7 +280,7 @@ function createSession({ gameVersion, loader }) {
 }
 
 /** 解析光影包需要的加载器，并给出与当前渲染引擎的兼容性 */
-async function resolveShaderLoaders(project, version, loader, session) {
+async function resolveShaderLoaders(project, version, loader, session, gameVersion) {
   const tags = new Set([...(version?.loaders || []), ...(project?.loaders || [])]);
   const result = [];
 
@@ -288,22 +288,30 @@ async function resolveShaderLoaders(project, version, loader, session) {
     const meta = SHADER_RENDERERS[tag];
     if (!meta) return;
     const loaderProject = meta.slug ? await session.getProject(meta.slug) : null;
-    const loaderVersions = (loaderProject && loaderProject.game_versions) || (version && version.game_versions) || [];
-    const sharedVersions = (version && version.game_versions ? version.game_versions : loaderVersions).filter((v) =>
-      (loaderProject && loaderProject.game_versions ? loaderProject.game_versions : loaderVersions).includes(v)
-    );
-    const supported = !loader || meta.engines.includes(loader);
+    // 只按当前目标 MC 版本判断兼容性，不能用光影版本的全量 game_versions
+    const shaderGameVersions = gameVersion
+      ? [gameVersion]
+      : (version && version.game_versions) || [];
+    const projectGameVersions = (loaderProject && loaderProject.game_versions) || [];
+    const sharedVersions =
+      shaderGameVersions.length && projectGameVersions.length
+        ? shaderGameVersions.filter((v) => projectGameVersions.includes(v))
+        : shaderGameVersions.length
+          ? shaderGameVersions
+          : projectGameVersions;
+    // 双方都有版本列表但完全没有交集，说明该加载器不支持当前游戏版本
+    const mcSupported = !(shaderGameVersions.length && projectGameVersions.length) || sharedVersions.length > 0;
+    const supported = (!loader || meta.engines.includes(loader)) && mcSupported;
 
-    // 与当前渲染引擎匹配的加载器版本：供「在启动器内安装」直接使用
+    // 与当前渲染引擎和 MC 版本都匹配的加载器版本，供「在启动器内安装」直接使用
     let chosen = null;
     if (loaderProject && meta.slug && supported) {
       const engine = meta.engines.includes(loader) ? loader : meta.engines[0];
       const all = await api.getVersions(meta.slug, {}).catch(() => []);
-      chosen = sortByDateDesc(all).find(
-        (v) =>
-          (!engine || (v.loaders || []).includes(engine)) &&
-          (!sharedVersions.length || (v.game_versions || []).some((g) => sharedVersions.includes(g)))
-      ) || null;
+      const pool = sharedVersions.length
+        ? all.filter((v) => (v.game_versions || []).some((g) => sharedVersions.includes(g)))
+        : all;
+      chosen = sortByDateDesc(pool).find((v) => !engine || (v.loaders || []).includes(engine)) || null;
     }
 
     result.push({
@@ -322,7 +330,7 @@ async function resolveShaderLoaders(project, version, loader, session) {
       supported,
       installed: false,
       url: meta.slug ? `https://modrinth.com/mod/${meta.slug}` : meta.site,
-      gameVersions: sharedVersions.length ? sharedVersions : loaderVersions,
+      gameVersions: sharedVersions.length ? sharedVersions : projectGameVersions,
       description: (loaderProject && loaderProject.description) || '',
     });
   };
@@ -399,7 +407,7 @@ async function resolve(payload = {}) {
 
   // 光影包：不解析 Mod 依赖，改为提示光影加载器
   if (type === 'shader') {
-    const shaderLoaders = await resolveShaderLoaders(project, chosen, loader, session);
+    const shaderLoaders = await resolveShaderLoaders(project, chosen, loader, session, gameVersion);
     const installed = await scanInstalled(payload.targetVersionId);
     for (const item of shaderLoaders) {
       if (item.role !== 'loader' || !item.slug) continue;

@@ -1,12 +1,12 @@
 # xue Craft launcher
 
-当前最新版本：v1.6.13
+当前最新版本：v1.6.14
 
-> v1.6.2 及更早版本无法在线升级，请下载 v1.6.13 安装版覆盖安装一次；账号、存档与设置会自动保留。
+> v1.6.2 及更早版本无法在线升级，请下载 v1.6.14 安装版覆盖安装一次；账号、存档与设置会自动保留。
 
 基于 Electron 的第三方非官方 Minecraft Windows 启动器，提供微软正版账号登录、游戏版本管理、加载器安装、Modrinth 资源检索与整合包更新等功能。
 
-[下载最新发行版](https://github.com/pujaprastya57-ui/xue-craft-launcher/releases/latest) · [v1.6.13 发布说明](https://github.com/pujaprastya57-ui/xue-craft-launcher/releases/tag/v1.6.13) · [☕ 爱发电支持](https://ifdian.net/a/nxueingnb)
+[下载最新发行版](https://github.com/pujaprastya57-ui/xue-craft-launcher/releases/latest) · [v1.6.14 发布说明](https://github.com/pujaprastya57-ui/xue-craft-launcher/releases/tag/v1.6.14) · [☕ 爱发电支持](https://ifdian.net/a/nxueingnb)
 
 ## 功能
 
@@ -26,8 +26,8 @@
 
 ## 下载与使用
 
-- 安装版：`xueCraft-Setup-1.6.13.exe`，默认安装到 `<盘符>:\xclcore\xue Craft launcher`，数据在 `<盘符>:\xclcore\xueCraft`。
-- 便携版：`xueCraft-1.6.13-portable.exe`，数据保存在 exe 同级的 `xueCraft` 文件夹。
+- 安装版：`xueCraft-Setup-1.6.14.exe`，默认安装到 `<盘符>:\xclcore\xue Craft launcher`，数据在 `<盘符>:\xclcore\xueCraft`。
+- 便携版：`xueCraft-1.6.14-portable.exe`，数据保存在 exe 同级的 `xueCraft` 文件夹。
 - 覆盖安装与在线更新只替换程序文件，`minecraft` 与 `login` 数据全程保留；旧版数据首次启动时自动迁移。
 
 ### 在线更新

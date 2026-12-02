@@ -1069,6 +1069,8 @@ function showShaderGate(data, query) {
         loaders[0] ||
         null;
       const mismatch = known && !supported.length;
+      const manualOnly =
+        known && supported.length > 0 && !supported.some((item) => item.installable || item.installed);
       const zh = latest.project ? window.XueCraftZh.knownFor(latest.project.slug, latest.project.title, 'shader') : null;
       const projectTitle = zh ? zh.zh : latest.project.title;
 
@@ -1111,6 +1113,11 @@ function showShaderGate(data, query) {
         ${
           mismatch
             ? `<div class="dep-warning">当前版本使用 ${esc(latest.loaderName)}，与该光影要求的加载器不匹配。请改用上表标注「兼容当前版本」的加载器，或切换到对应渲染引擎的游戏版本后再安装。</div>`
+            : ''
+        }
+        ${
+          manualOnly
+            ? `<div class="dep-warning">当前版本（${esc(latest.mcVersion || '')}）没有可在启动器内自动安装的光影加载器，请先手动安装上表标注「兼容当前版本」的加载器，再继续安装光影。</div>`
             : ''
         }
         ${
