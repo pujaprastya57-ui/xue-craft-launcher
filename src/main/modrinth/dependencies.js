@@ -35,6 +35,7 @@ const fsp = require('node:fs').promises;
 const path = require('node:path');
 const paths = require('../core/paths');
 const api = require('./api');
+const optifineLoader = require('../loaders/optifine');
 
 const MAX_DEPTH = 6;
 
@@ -300,8 +301,25 @@ async function resolveShaderLoaders(project, version, loader, session, gameVersi
           ? shaderGameVersions
           : projectGameVersions;
     // 双方都有版本列表但完全没有交集，说明该加载器不支持当前游戏版本
-    const mcSupported = !(shaderGameVersions.length && projectGameVersions.length) || sharedVersions.length > 0;
-    const supported = (!loader || meta.engines.includes(loader)) && mcSupported;
+    let mcSupported = !(shaderGameVersions.length && projectGameVersions.length) || sharedVersions.length > 0;
+    let supported = (!loader || meta.engines.includes(loader)) && mcSupported;
+
+    // OptiFine 不在 Modrinth 上，没有 slug / projectId；改为查询镜像版本列表，
+    // 并扫描本地版本列表判断是否已经自动安装过
+    const isOptiFine = tag === 'optifine';
+    const optifineMc = gameVersion || (version && (version.game_versions || [])[0]) || '';
+    let optifineInstalled = false;
+    let optifineInstalledId = '';
+    let optifineAvailable = false;
+    if (isOptiFine && optifineMc) {
+      const available = await optifineLoader.listVersions(optifineMc).catch(() => []);
+      optifineAvailable = available.length > 0;
+      mcSupported = optifineAvailable;
+      supported = (!loader || meta.engines.includes(loader)) && mcSupported;
+      const installedOf = await optifineLoader.findInstalled(optifineMc).catch(() => []);
+      optifineInstalled = installedOf.length > 0;
+      optifineInstalledId = (installedOf[0] && installedOf[0].id) || '';
+    }
 
     // 与当前渲染引擎和 MC 版本都匹配的加载器版本，供「在启动器内安装」直接使用
     let chosen = null;
@@ -324,14 +342,23 @@ async function resolveShaderLoaders(project, version, loader, session, gameVersi
       projectId: (loaderProject && loaderProject.id) || '',
       versionId: chosen ? chosen.id : '',
       versionNumber: chosen ? chosen.version_number : '',
-      installable: Boolean(loaderProject && chosen),
+      installable: isOptiFine ? supported && optifineAvailable : Boolean(loaderProject && chosen),
       engines: meta.engines,
       engineNames: meta.engines.map(engineName),
       supported,
-      installed: false,
+      installed: optifineInstalled,
+      installedVersionId: optifineInstalledId,
       url: meta.slug ? `https://modrinth.com/mod/${meta.slug}` : meta.site,
-      gameVersions: sharedVersions.length ? sharedVersions : projectGameVersions,
-      description: (loaderProject && loaderProject.description) || '',
+      gameVersions: isOptiFine
+        ? optifineMc
+          ? [optifineMc]
+          : []
+        : sharedVersions.length
+          ? sharedVersions
+          : projectGameVersions,
+      description: isOptiFine
+        ? '可在启动器内自动下载并注册 OptiFine 版本，无需手动双击 jar。'
+        : (loaderProject && loaderProject.description) || '',
     });
   };
 

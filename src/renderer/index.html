@@ -162,7 +162,7 @@
               <div class="panel">
                 <div class="panel-head">
                   <h2>安装 Mod 加载器</h2>
-                  <span class="muted">支持 Fabric / Forge / NeoForge</span>
+                  <span class="muted">支持 Fabric / Forge / NeoForge / OptiFine</span>
                 </div>
                 <div class="form-grid">
                   <div class="field">
@@ -175,6 +175,7 @@
                       <option value="fabric">Fabric</option>
                       <option value="forge">Forge</option>
                       <option value="neoforge">NeoForge</option>
+                      <option value="optifine">OptiFine</option>
                     </select>
                   </div>
                   <div class="field">
@@ -204,7 +205,7 @@
               <span class="source-label">资源来源</span>
               <label class="source-check"><input type="checkbox" id="sourceModrinth" checked /><span class="source-dot modrinth"></span>Modrinth</label>
               <label class="source-check"><input type="checkbox" id="sourceCurseforge" /><span class="source-dot curseforge"></span>CurseForge</label>
-              <span class="hint grow" id="sourceHint">两个来源独立检索，可同时勾选并行搜索；CurseForge 未配置 Key 时自动使用社区镜像（MCIM）。</span>
+              <span class="hint grow" id="sourceHint">两个来源独立检索，可同时勾选并行搜索；双源时 Modrinth 优先且自动去重；CurseForge 未配置 Key 时自动使用社区镜像（MCIM）。</span>
             </div>
 
             <div class="panel toolbar-panel">

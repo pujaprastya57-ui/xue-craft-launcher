@@ -11,6 +11,7 @@ const fs = require('fs/promises');
 const path = require('path');
 const api = require('./api');
 const { walkDependencies, matchInstalled } = require('../deps/resolver');
+const optifineLoader = require('../loaders/optifine');
 
 /** 光影渲染器与所需加载器（CurseForge 内部搜索，不跨平台映射） */
 const SHADER_RENDERERS = [
@@ -162,14 +163,24 @@ async function resolveShaderLoaders(project, version, loader, gameVersion, targe
       supported: false,
       installable: false,
       installed: false,
+      installedVersionId: '',
       url: renderer.site,
       error: '',
     };
 
     if (renderer.manual) {
-      item.supported = renderer.engines.includes(engineLoader);
-      // OptiFine 只能手动安装，用 mods 目录里的文件名粗略判断是否已装
-      item.installed = [...installed].some((name) => name.includes(renderer.key));
+      // OptiFine 不在 CurseForge 上，改用 BMCLAPI 镜像版本列表；安装后注册为独立版本
+      const available = await optifineLoader.listVersions(gameVersion).catch(() => []);
+      const installedOf = await optifineLoader.findInstalled(gameVersion).catch(() => []);
+      item.supported = renderer.engines.includes(engineLoader) && available.length > 0;
+      item.installable = item.supported;
+      item.installed = installedOf.length > 0;
+      item.installedVersionId = (installedOf[0] && installedOf[0].id) || '';
+      item.gameVersions = available.length ? [gameVersion] : [];
+      item.description = item.supported
+        ? '可在启动器内自动下载并注册 OptiFine 版本，无需手动双击 jar。'
+        : 'OptiFine 暂未发布该游戏版本。';
+      if (!available.length) item.error = `OptiFine 暂未发布 Minecraft ${gameVersion} 的版本`;
       result.push(item);
       continue;
     }

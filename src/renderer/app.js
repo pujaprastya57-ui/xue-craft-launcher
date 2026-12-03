@@ -26,7 +26,7 @@ const state = {
     gameVersion: '',
     loader: '',
     sort: 'relevance',
-    // 两个来源互相独立：各自维护分页、总数与错误，命中结果按来源池轮询混排
+    // 两个来源互相独立：各自维护分页、总数与错误；双源同时开启时 Modrinth 优先、CurseForge 去重
     sources: { modrinth: true, curseforge: false },
     pools: { modrinth: [], curseforge: [] },
     offsets: { modrinth: 0, curseforge: 0 },
@@ -139,7 +139,14 @@ function beginInstall(label) {
 
 function loaderName(version) {
   if (!version) return '原版';
-  const map = { fabric: 'Fabric', forge: 'Forge', neoforge: 'NeoForge', quilt: 'Quilt', loader: '加载器' };
+  const map = {
+    fabric: 'Fabric',
+    forge: 'Forge',
+    neoforge: 'NeoForge',
+    quilt: 'Quilt',
+    optifine: 'OptiFine',
+    loader: '加载器',
+  };
   return map[version.loader] || '原版';
 }
 
@@ -554,6 +561,14 @@ async function loadLoaderVersions() {
       const result = await api.loaders.forgeVersions(mc);
       recommended = result.recommended || '';
       data = result.versions.map((v) => ({ value: v.artifact, label: v.loader }));
+    } else if (type === 'optifine') {
+      // OptiFine 由后端自动下载、注入并注册版本，这里只选择 build
+      const list = await api.optifine.versions(mc);
+      data = list.map((v) => ({
+        value: `${v.type}|${v.patch}`,
+        label: `${v.selfVersion}${v.preview ? '（预览版）' : '（正式版）'}${v.forge ? ` · Forge ${v.forge}` : ''}`,
+      }));
+      recommended = list[0] ? `${list[0].type}|${list[0].patch}` : '';
     } else {
       const result = await api.loaders.neoForgeVersions(mc);
       recommended = result.recommended || '';
@@ -571,7 +586,10 @@ async function loadLoaderVersions() {
       const match = data.find((d) => d.value.endsWith(recommended) || d.value === recommended);
       if (match) select.value = match.value;
     }
-    hint.textContent = `已找到 ${data.length} 个可用版本，推荐安装最新稳定版。`;
+    hint.textContent =
+      type === 'optifine'
+        ? `已找到 ${data.length} 个 OptiFine 版本，默认选择最新正式版；安装后会自动加入版本列表。`
+        : `已找到 ${data.length} 个可用版本，推荐安装最新稳定版。`;
   } catch (err) {
     select.innerHTML = '<option value="">获取失败</option>';
     hint.textContent = `获取版本失败：${friendlyError(err)}`;
@@ -586,8 +604,15 @@ async function installLoader() {
   if (!beginInstall('安装加载器')) return;
   $('#btnInstallLoader').disabled = true;
   try {
-    const result = await api.loaders.install({ type, mc, version });
-    toast(`${loaderName({ loader: type })} 安装完成`, 'success');
+    let result;
+    if (type === 'optifine') {
+      const [ofType, ofPatch] = version.split('|');
+      result = await api.optifine.install({ mc, type: ofType, patch: ofPatch });
+      toast(`OptiFine ${result.selfVersion} 已注册为版本 ${result.id}`, 'success', 6000);
+    } else {
+      result = await api.loaders.install({ type, mc, version });
+      toast(`${loaderName({ loader: type })} 安装完成`, 'success');
+    }
     await refreshVersions();
     if (result && result.id) {
       state.selectedVersion = result.id;
@@ -621,18 +646,43 @@ function selectedSources() {
   return ['modrinth', 'curseforge'].filter((source) => state.modrinth.sources[source]);
 }
 
-/** 把两个来源各自的命中池按顺序交叉混排，避免某一平台整体压在后面 */
+/** 资源去重键：去掉括号补充说明、类型后缀与标点，仅保留字母数字 */
+function resourceIdentityKeys(hit) {
+  const normalize = (value) =>
+    String(value || '')
+      .toLowerCase()
+      .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
+      .replace(/\b(mods?|shaders?|shaderpacks?|resource\s*packs?|datapacks?|plugins?)\b/g, ' ')
+      .replace(/[^a-z0-9]+/g, '');
+  const keys = new Set();
+  for (const value of [hit.slug, hit.title]) {
+    const key = normalize(value);
+    if (key.length >= 3) keys.add(key);
+  }
+  return keys;
+}
+
+/**
+ * 合并两个来源的命中池：
+ *   1. 同时勾选 Modrinth + CurseForge 时，Modrinth 结果整体优先展示；
+ *   2. 同一资源在两边重复命中时，剔除 CurseForge 条目，只保留 Modrinth；
+ *   3. 只勾选单一来源时直接返回该来源，不做跨平台映射。
+ */
 function mergeSourcePools() {
   const m = state.modrinth;
-  const pools = selectedSources().map((source) => m.pools[source] || []);
-  const mixed = [];
-  const max = pools.reduce((count, pool) => Math.max(count, pool.length), 0);
-  for (let i = 0; i < max; i++) {
-    for (const pool of pools) {
-      if (pool[i]) mixed.push(pool[i]);
-    }
+  const sources = selectedSources();
+  const modrinth = sources.includes('modrinth') ? m.pools.modrinth || [] : [];
+  const curseforge = sources.includes('curseforge') ? m.pools.curseforge || [] : [];
+  if (!modrinth.length || !curseforge.length) return [...modrinth, ...curseforge];
+
+  const seen = new Set();
+  for (const hit of modrinth) {
+    for (const key of resourceIdentityKeys(hit)) seen.add(key);
   }
-  return mixed;
+  const uniqueCurseForge = curseforge.filter(
+    (hit) => ![...resourceIdentityKeys(hit)].some((key) => seen.has(key))
+  );
+  return [...modrinth, ...uniqueCurseForge];
 }
 
 /** 资源来源区的常驻提示：根据 CurseForge Key 是否已配置给出不同说明 */
@@ -640,8 +690,8 @@ function renderSourceStatus() {
   const hint = $('#sourceHint');
   if (!hint) return;
   hint.textContent = state.cfStatus && state.cfStatus.configured
-    ? '两个来源独立检索，可同时勾选并行搜索；CurseForge 使用官方线路（已配置 API Key）。'
-    : '两个来源独立检索，可同时勾选并行搜索；CurseForge 未配置 Key，将自动使用社区镜像（MCIM）。';
+    ? '两个来源独立检索，可同时勾选并行搜索；双源时 Modrinth 结果优先、重复资源自动去重；CurseForge 使用官方线路（已配置 API Key）。'
+    : '两个来源独立检索，可同时勾选并行搜索；双源时 Modrinth 结果优先、重复资源自动去重；CurseForge 未配置 Key，将自动使用社区镜像（MCIM）。';
 }
 
 function refreshSourceHint(zh) {
@@ -1207,6 +1257,8 @@ function showShaderGate(data, query, bridge = {}) {
   const runInstall = bridge.install || ((payload) => api.modrinth.install(payload));
   return new Promise((resolve) => {
     let latest = data;
+    // OptiFine 安装后会注册成独立版本，光影必须装进该版本的 shaderpacks
+    let installedOptiFineId = '';
 
     const render = () => {
       const all = latest.shaderLoaders || [];
@@ -1309,6 +1361,10 @@ function showShaderGate(data, query, bridge = {}) {
         const fresh = await fetchDeps().catch(() => null);
         if (fresh && fresh.ok && fresh.kind === 'shader') {
           latest = fresh;
+          const optifine = (latest.shaderLoaders || []).find(
+            (item) => item.key === 'optifine' && item.installedVersionId
+          );
+          if (optifine) installedOptiFineId = optifine.installedVersionId;
           render();
         } else {
           toast('无法重新读取光影加载器信息，请稍后重试', 'error', 5000);
@@ -1323,15 +1379,22 @@ function showShaderGate(data, query, bridge = {}) {
           button.textContent = '安装中…';
         }
         try {
-          await runInstall({
-            projectId: item.projectId,
-            versionId: item.versionId,
-            contentType: 'mod',
-            targetVersionId: query.targetVersionId,
-            loader: query.loader || '',
-            installDependencies: true,
-          });
-          toast(`${item.name} 已安装`, 'success', 2600);
+          if (item.key === 'optifine') {
+            const mcVersion = latest.mcVersion || query.gameVersion;
+            const result = await api.optifine.install({ mc: mcVersion });
+            installedOptiFineId = result.id;
+            toast(`OptiFine ${result.selfVersion} 已安装并注册为版本 ${result.id}`, 'success', 6000);
+          } else {
+            await runInstall({
+              projectId: item.projectId,
+              versionId: item.versionId,
+              contentType: 'mod',
+              targetVersionId: query.targetVersionId,
+              loader: query.loader || '',
+              installDependencies: true,
+            });
+            toast(`${item.name} 已安装`, 'success', 2600);
+          }
           await reload();
         } catch (err) {
           toast(`光影加载器安装失败：${friendlyError(err)}`, 'error', 6000);
@@ -1350,7 +1413,14 @@ function showShaderGate(data, query, bridge = {}) {
       });
       $('#shClose').addEventListener('click', () => finish({ proceed: false }));
       $('#shCancel').addEventListener('click', () => finish({ proceed: false }));
-      $('#shContinue').addEventListener('click', () => finish({ proceed: true, installDependencies: true }));
+      $('#shContinue').addEventListener('click', () => {
+        // 如果本次弹窗内刚安装 OptiFine，后续光影安装目标切换到新注册的版本
+        const target =
+          installedOptiFineId ||
+          (supported.find((item) => item.key === 'optifine' && item.installedVersionId) || {}).installedVersionId ||
+          '';
+        finish({ proceed: true, installDependencies: true, targetVersionId: target || undefined });
+      });
       const installBtn = $('#shInstall');
       if (installBtn && primary) {
         installBtn.addEventListener('click', () => installLoader(primary, installBtn));
@@ -1609,9 +1679,15 @@ async function runDependencyGate(payload, type, source = 'modrinth') {
   }
   if (type === 'shader' && data.kind === 'shader') {
     const supported = (data.shaderLoaders || []).filter((l) => l.role === 'loader' && l.supported);
-    if (supported.some((l) => l.installed)) {
+    const installedLoader = supported.find((l) => l.installed);
+    if (installedLoader) {
       toast('光影加载器已安装，继续安装光影', 'info');
-      return { proceed: true, installDependencies: true };
+      // OptiFine 是独立版本：光影需要装进 OptiFine 版本自己的 shaderpacks
+      return {
+        proceed: true,
+        installDependencies: true,
+        targetVersionId: installedLoader.installedVersionId || undefined,
+      };
     }
   }
 
@@ -1642,17 +1718,12 @@ async function installFromModal() {
     payload.targetVersionId = target;
     if (type === 'mod' || type === 'shader') {
       const info = state.versions.find((v) => v.id === target);
-      if (!info || info.loader === 'vanilla' || !info.loader) {
-        toast(
-          type === 'mod'
-            ? '该版本为原版，安装 Mod 前请先安装 Fabric/Forge/NeoForge'
-            : '该版本为原版，安装光影前请先安装 Fabric/Forge/NeoForge 与对应光影加载器',
-          'error',
-          5000
-        );
+      if (type === 'mod' && (!info || info.loader === 'vanilla' || !info.loader)) {
+        toast('该版本为原版，安装 Mod 前请先安装 Fabric/Forge/NeoForge', 'error', 5000);
         return;
       }
-      payload.loader = info.loader;
+      // 光影允许在原版上继续：后续会引导安装 OptiFine 等光影加载器
+      payload.loader = (info && info.loader) || '';
     }
     if (type === 'datapack') {
       payload.world = $('#mdWorld')?.value || '';
@@ -1669,6 +1740,21 @@ async function installFromModal() {
       // CurseForge 详情按数字 ID 查询；Modrinth 保持原有 slug 跳转
       openProjectModal(source === 'curseforge' ? project.id : project.slug || project.id, source).catch(() => {});
       return;
+    }
+    // OptiFine 自动安装后会把光影目标切换到新注册的 OptiFine 版本
+    if (type === 'shader' && gate.targetVersionId) {
+      payload.targetVersionId = gate.targetVersionId;
+      payload.loader = 'optifine';
+      state.selectedVersion = gate.targetVersionId;
+      await api.config.save({ selectedVersion: gate.targetVersionId });
+      const targetSelect = $('#mdTarget');
+      if (targetSelect) {
+        if (![...targetSelect.options].some((option) => option.value === gate.targetVersionId)) {
+          targetSelect.add(new Option(gate.targetVersionId, gate.targetVersionId));
+        }
+        targetSelect.value = gate.targetVersionId;
+      }
+      toast(`光影将安装到 OptiFine 版本 ${gate.targetVersionId}`, 'info', 4200);
     }
     payload.installDependencies = source === 'curseforge' ? false : gate.installDependencies !== false;
   }

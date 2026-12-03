@@ -47,6 +47,12 @@ contextBridge.exposeInMainWorld('xuecraft', {
     install: (payload) => invoke('loaders:install', payload),
   },
 
+  // OptiFine 走独立安装流程：下载安装器、Patcher 注入、注册 inheritsFrom 版本
+  optifine: {
+    versions: (mc) => invoke('optifine:versions', mc),
+    install: (payload) => invoke('optifine:install', payload),
+  },
+
   modrinth: {
     search: (options) => invoke('modrinth:search', options),
     project: (id) => invoke('modrinth:project', id),

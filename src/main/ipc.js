@@ -12,6 +12,7 @@ const launch = require('./mc/launch');
 const microsoft = require('./auth/microsoft');
 const fabric = require('./loaders/fabric');
 const forge = require('./loaders/forge');
+const optifine = require('./loaders/optifine');
 const modrinthApi = require('./modrinth/api');
 const modrinthInstaller = require('./modrinth/installer');
 const modrinthDeps = require('./modrinth/dependencies');
@@ -259,6 +260,15 @@ function registerIpc(getWindow) {
   ipcMain.handle('loaders:fabricVersions', (_e, mc) => fabric.listFabricLoaders(mc));
   ipcMain.handle('loaders:forgeVersions', (_e, mc) => forge.listForgeVersions(mc));
   ipcMain.handle('loaders:neoForgeVersions', (_e, mc) => forge.listNeoForgeVersions(mc));
+  // OptiFine：列表来自 BMCLAPI 镜像；安装在后端完成下载、Patcher 注入与版本注册
+  ipcMain.handle('optifine:versions', (_e, mc) => optifine.listVersions(mc));
+  ipcMain.handle('optifine:install', async (_e, { mc, type, patch }) =>
+    exclusive('安装 OptiFine', async () => {
+      const gameVersion = assertVersionId(mc);
+      const report = reporter('loader', `OptiFine ${gameVersion}`);
+      return optifine.install(gameVersion, { type, patch, report });
+    })
+  );
   ipcMain.handle('loaders:install', async (_e, { type, mc, version }) =>
     exclusive('安装加载器', async () => {
       const report = reporter('loader', `${type} ${version}`);
