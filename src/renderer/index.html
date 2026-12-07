@@ -136,11 +136,6 @@
 
           <!-- 下载游戏 -->
           <section class="view" id="view-download">
-            <div class="segmented" id="downloadTabs">
-              <button class="active" data-tab="vanilla">原版游戏</button>
-              <button data-tab="loader">Mod 加载器</button>
-            </div>
-
             <div class="tab-panel active" id="tab-vanilla">
               <div class="panel">
                 <div class="panel-head wrap">
@@ -158,37 +153,6 @@
               </div>
             </div>
 
-            <div class="tab-panel" id="tab-loader">
-              <div class="panel">
-                <div class="panel-head">
-                  <h2>安装 Mod 加载器</h2>
-                  <span class="muted">支持 Fabric / Forge / NeoForge / OptiFine</span>
-                </div>
-                <div class="form-grid">
-                  <div class="field">
-                    <label>Minecraft 版本</label>
-                    <select id="loaderMcVersion"></select>
-                  </div>
-                  <div class="field">
-                    <label>加载器</label>
-                    <select id="loaderType">
-                      <option value="fabric">Fabric</option>
-                      <option value="forge">Forge</option>
-                      <option value="neoforge">NeoForge</option>
-                      <option value="optifine">OptiFine</option>
-                    </select>
-                  </div>
-                  <div class="field">
-                    <label>加载器版本</label>
-                    <select id="loaderVersion"></select>
-                  </div>
-                  <div class="field align-end">
-                    <button class="primary-btn" id="btnInstallLoader">安装加载器</button>
-                  </div>
-                </div>
-                <div class="hint" id="loaderHint">选择游戏版本后会自动加载可用加载器版本。</div>
-              </div>
-            </div>
           </section>
 
           <!-- 资源中心 -->

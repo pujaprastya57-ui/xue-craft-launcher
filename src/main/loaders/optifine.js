@@ -10,16 +10,16 @@
  *        java -cp OptiFine.jar optifine.Patcher <原版 client.jar> <OptiFine.jar> <输出库.jar>
  *      生成可被 LaunchWrapper 加载的 OptiFine 库；
  *   4. 提取安装器内置的 launchwrapper-of / launchwrapper-2.0（没有时补 net.minecraft:launchwrapper:1.12）；
- *   5. 生成 inheritsFrom 原版的版本 JSON，注册到本地版本列表。
+ *   5. 把 OptiFine 库与 LaunchWrapper 启动参数合并进目标版本 JSON（原地写入，不新建版本）。
  *
- * 这样用户无需双击 OptiFine jar，也无需手动选择 .minecraft 目录；安装完成后版本列表中
- * 会直接出现 OptiFine_<MC版本>_<OptiFine版本>，可选中启动。
+ * 这样用户无需双击 OptiFine jar，也无需手动选择 .minecraft 目录；加装完成后选中的版本
+ * 本身即可直接启动并加载 OptiFine，版本列表不会多出副本。
  */
 
 const fs = require('node:fs');
 const fsp = fs.promises;
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { spawn } = require('node:child_process');
 const paths = require('../core/paths');
 const { fetchJson, downloadFile } = require('../core/http');
 const { listZip, readEntryData } = require('../core/zip');
@@ -27,7 +27,6 @@ const { mavenToPath } = require('../core/rules');
 const meta = require('../mc/meta');
 const installer = require('../mc/installer');
 const java = require('../mc/java');
-const versions = require('../mc/versions');
 
 // OptiFine 官方下载页有 Cloudflare 人机验证，改用 BMCLAPI 镜像（与启动器现有下载镜像一致）
 const MIRROR = 'https://bmclapi2.bangbang93.com/optifine';
@@ -113,7 +112,8 @@ async function ensureVanilla(mc, report) {
     completed: 0,
     total: 1,
   });
-  await installer.installVersion(mc, { report });
+  const result = await installer.installVersion(mc, { report });
+  if (result.failedCount) throw new Error(`原版依赖下载失败：${result.failedCount} 个文件`);
   json = await meta.readLocalVersionJson(mc);
   if (!json || !fs.existsSync(jarPath)) {
     throw new Error(`Minecraft ${mc} 原版安装失败，无法继续安装 OptiFine`);
@@ -127,6 +127,51 @@ function resolveJava() {
   return picked && picked.path ? picked : null;
 }
 
+/**
+ * 异步执行 OptiFine Patcher。
+ * 不能用 spawnSync：同步等待 Java 进程会阻塞 Electron 主进程事件循环，
+ * 注入期间进度事件与 IPC 响应全部发不出去，界面就会「卡在 0%」。
+ */
+function runPatcher(javaPath, args, timeout = 300000) {
+  return new Promise((resolve) => {
+    let settled = false;
+    let stdout = '';
+    let stderr = '';
+    let timer = null;
+
+    const finish = (status, reason) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolve({ status, stdout, stderr, reason });
+    };
+
+    const child = spawn(javaPath, args, { windowsHide: true });
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk;
+    });
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk;
+    });
+    child.on('error', (err) => {
+      stderr += String((err && err.message) || err);
+      finish(null, 'error');
+    });
+    child.on('close', (code) => finish(code, code === 0 ? 'ok' : 'failed'));
+
+    timer = setTimeout(() => {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // 进程可能已自行退出
+      }
+      finish(null, 'timeout');
+    }, timeout);
+  });
+}
+
 function extractEntry(buffer, entry, dest) {
   const data = readEntryData(buffer, entry);
   paths.ensureDirSync(path.dirname(dest));
@@ -135,25 +180,64 @@ function extractEntry(buffer, entry, dest) {
 }
 
 /**
- * 安装 OptiFine 并注册版本。
- * @param {string} mcVersion  Minecraft 原版版本号
- * @param {{type?: string, patch?: string, report?: Function}} options
+ * 安装 OptiFine。
+ *
+ * 两种模式：
+ *   - 传 options.targetVersionId：原地写入用户选中的那个版本（不新建版本目录、不复制实例）；
+ *   - 不传 targetVersionId：保留旧的「注册独立 OptiFine_<mc>_<ver> 版本」行为。
+ *
+ * @param {string} mcVersion  Minecraft 原版版本号（target 模式下以目标版本 json 为准）
+ * @param {{type?: string, patch?: string, report?: Function, targetVersionId?: string}} options
  * @returns {Promise<{id: string, versionId: string, mcVersion: string, selfVersion: string}>}
  */
 async function install(mcVersion, options = {}) {
-  const mc = String(mcVersion || '').trim();
+  const targetId = String(options.targetVersionId || '').trim();
+  const targetJson = targetId ? await meta.readLocalVersionJson(targetId) : null;
+  let forgeModMode = false;
+  if (targetId && !targetJson) throw new Error(`目标版本不存在：${targetId}`);
+  if (targetId) {
+    const libs = (targetJson.libraries || []).map((lib) => lib.name || '').join(' ');
+    const hasOptiFine = /optifine:OptiFine/i.test(libs);
+    if (hasOptiFine) throw new Error(`版本 ${targetId} 已安装 OptiFine，无需重复安装`);
+    const otherLoader = /net\.fabricmc/.test(libs)
+      ? 'Fabric'
+      : /net\.neoforged/.test(libs)
+        ? 'NeoForge'
+        : /net\.minecraftforge/.test(libs)
+          ? 'Forge'
+          : '';
+    // Forge 版本：OptiFine 安装包内含 META-INF/mods.toml，可直接作为模组放进 mods，不启动补丁流程。
+    // Fabric / NeoForge 无法用这种方式加载 OptiFine，仍需原版版本。
+    forgeModMode = otherLoader === 'Forge';
+    if (otherLoader && !forgeModMode) {
+      throw new Error(`版本 ${targetId} 已安装 ${otherLoader}，OptiFine 只能添加到原版或 Forge 版本`);
+    }
+  }
+
+  const mc = String(
+    targetId ? targetJson.inheritsFrom || targetJson.id || targetId : mcVersion || ''
+  ).trim();
   const report = options.report;
   const list = await listVersions(mc);
   if (!list.length) throw new Error(`OptiFine 暂未发布 Minecraft ${mc} 的版本`);
 
-  const selected =
-    (options.type && options.patch
-      ? list.find((item) => item.type === options.type && item.patch === options.patch)
-      : null) ||
-    list.find((item) => item.recommended) ||
-    list[0];
+  const explicit = options.type !== undefined || options.patch !== undefined;
+  const selected = explicit
+    ? list.find((item) => item.type === options.type && item.patch === options.patch)
+    : list.find((item) => item.recommended) || list[0];
+  if (!selected) throw new Error('所选 OptiFine 版本无效或已不可用');
+  if (forgeModMode) {
+    const context = await require('../modrinth/installer').versionContext(targetId);
+    if (!isForgeCompatible(selected, context.gameVersion, forgeVersion(context.json, context.gameVersion))) {
+      throw new Error('无法确认所选 OptiFine 与当前 Forge 版本兼容');
+    }
+    paths.saveConfig({ isolation: true });
+  }
 
-  const base = await ensureVanilla(mc, report);
+  // 原地模式下客户端 jar 位于目标版本（或它的父版本）目录，绝不新建版本目录
+  const baseId = targetId ? targetJson.inheritsFrom || targetId : mc;
+  // Forge 模组模式不修补原版 client，无需补装原版
+  const base = forgeModMode ? { json: targetJson, jarPath: '' } : await ensureVanilla(baseId, report);
 
   // ---------- 1. 下载安装器 ----------
   const cacheDir = paths.ensureDirSync(path.join(paths.root(), 'cache', 'optifine'));
@@ -188,6 +272,32 @@ async function install(mcVersion, options = {}) {
     });
   }
 
+  // ---------- 1.5 Forge 模组模式 ----------
+  // OptiFine 安装包本身带 Forge 的 mods.toml，直接放进目标版本的 mods 目录即可，
+  // 不改版本 json、不注入 LaunchWrapper，Forge 版本保持原有启动方式。
+  if (forgeModMode) {
+    const modsDir = paths.ensureDirSync(path.join(paths.gameDir(targetId), 'mods'));
+    const modDest = path.join(modsDir, selected.filename);
+    await fsp.copyFile(installerPath, modDest);
+    reportProgress(report, {
+      phase: 'done',
+      message: `OptiFine ${selected.selfVersion} 已作为 Forge 模组添加到版本 ${targetId}`,
+      completed: 1,
+      total: 1,
+    });
+    return {
+      ok: true,
+      id: targetId,
+      versionId: targetId,
+      mcVersion: mc,
+      selfVersion: selected.selfVersion,
+      type: selected.type,
+      patch: selected.patch,
+      filename: selected.filename,
+      mode: 'mod',
+    };
+  }
+
   // ---------- 2. 生成 OptiFine 库 ----------
   const mavenVersion = `${mc}_${selected.selfVersion}`;
   const optifineRel = mavenToPath(`optifine:OptiFine:${mavenVersion}`);
@@ -208,11 +318,17 @@ async function install(mcVersion, options = {}) {
       total: 1,
     });
     // Patcher 直接操作原版 client.jar，输出带 OptiFine 类的库 jar，避免运行安装器 GUI
-    const result = spawnSync(
-      runtime.path,
-      ['-cp', installerPath, 'optifine.Patcher', base.jarPath, installerPath, optifinePath],
-      { encoding: 'utf8', windowsHide: true, timeout: 300000 }
-    );
+    const result = await runPatcher(runtime.path, [
+      '-cp',
+      installerPath,
+      'optifine.Patcher',
+      base.jarPath,
+      installerPath,
+      optifinePath,
+    ]);
+    if (result.reason === 'timeout') {
+      throw new Error('OptiFine 安装器执行超时（超过 5 分钟），请检查 Java 环境后重试');
+    }
     if (result.status !== 0 || !fs.existsSync(optifinePath)) {
       const detail = String(result.stderr || result.stdout || '').trim().slice(-400);
       throw new Error(`OptiFine 安装器执行失败${detail ? `：${detail}` : `（退出码 ${result.status}）`}`);
@@ -296,10 +412,72 @@ async function install(mcVersion, options = {}) {
   }
 
   // ---------- 4. 版本 JSON ----------
-  const id = `OptiFine_${mc}_${selected.selfVersion}`;
   const parent = base.json || {};
-  const usesModernArgs = Boolean(parent.arguments && Array.isArray(parent.arguments.game));
   const now = new Date().toISOString();
+
+  // 原地模式：OptiFine 折叠进目标版本 json，版本 id / 目录保持不变
+  if (targetId) {
+    const merged = { ...targetJson };
+    merged.id = targetId;
+    merged.mainClass = 'net.minecraft.launchwrapper.Launch';
+    merged.time = now;
+    // 去重合并：目标版本原有库（原版 + 已装加载器）优先，避免重复条目
+    const seen = new Set();
+    merged.libraries = [];
+    for (const lib of [...(targetJson.libraries || []), ...libraries]) {
+      const key = lib && lib.name ? lib.name : JSON.stringify(lib);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.libraries.push(lib);
+    }
+
+    const ownGameArgs = merged.arguments && Array.isArray(merged.arguments.game);
+    if (merged.inheritsFrom && !ownGameArgs) {
+      // 目标版本本身带 inheritsFrom：只写增量参数，父版本参数由继承解析补全，避免重复
+      merged.arguments = { game: ['--tweakClass', TWEAK_CLASS], jvm: [] };
+    } else {
+      const hasModernGameArgs =
+        ownGameArgs ||
+        (!merged.minecraftArguments && parent.arguments && Array.isArray(parent.arguments.game));
+      if (hasModernGameArgs) {
+        merged.arguments = {
+          game: [...((merged.arguments && merged.arguments.game) || (parent.arguments && parent.arguments.game) || []), '--tweakClass', TWEAK_CLASS],
+          jvm: [...((merged.arguments && merged.arguments.jvm) || (parent.arguments && parent.arguments.jvm) || [])],
+        };
+        delete merged.minecraftArguments;
+      } else {
+        merged.minecraftArguments = `${merged.minecraftArguments || parent.minecraftArguments || ''} --tweakClass ${TWEAK_CLASS}`.trim();
+      }
+    }
+    delete merged._inheritsChain;
+    delete merged.assetIndexId;
+
+    const file = meta.versionJsonPath(targetId);
+    await fsp.copyFile(file, `${file}.bak`).catch(() => {});
+    await paths.writeJson(file, merged);
+
+    reportProgress(report, {
+      phase: 'done',
+      message: `OptiFine ${selected.selfVersion} 已添加到版本 ${targetId}`,
+      completed: 1,
+      total: 1,
+    });
+
+    return {
+      ok: true,
+      id: targetId,
+      versionId: targetId,
+      mcVersion: mc,
+      selfVersion: selected.selfVersion,
+      type: selected.type,
+      patch: selected.patch,
+      filename: selected.filename,
+    };
+  }
+
+  // 旧模式：注册独立 OptiFine_<mc>_<ver> 版本
+  const id = `OptiFine_${mc}_${selected.selfVersion}`;
+  const usesModernArgs = Boolean(parent.arguments && Array.isArray(parent.arguments.game));
   const patchJson = {
     id,
     inheritsFrom: mc,
@@ -323,6 +501,14 @@ async function install(mcVersion, options = {}) {
   const gameDir = paths.gameDir(id);
   for (const sub of GAME_DIRS) paths.ensureDirSync(path.join(gameDir, sub));
 
+  // 必须发送 done，渲染层据此关闭进度卡并刷新版本列表
+  reportProgress(report, {
+    phase: 'done',
+    message: `OptiFine ${selected.selfVersion} 安装完成`,
+    completed: 1,
+    total: 1,
+  });
+
   return {
     ok: true,
     id,
@@ -335,11 +521,60 @@ async function install(mcVersion, options = {}) {
   };
 }
 
-/** 某些 Minecraft 版本是否已安装过 OptiFine（用于光影加载器引导） */
-async function findInstalled(mcVersion) {
-  const mc = String(mcVersion || '').trim();
-  const list = await versions.listLocalVersions();
-  return list.filter((item) => item.loader === 'optifine' && item.gameVersion === mc);
+/** 版本 mods 目录里是否存在 OptiFine 安装包（Forge 模组模式） */
+async function hasOptiFineMod(versionId) {
+  try {
+    const files = await fsp.readdir(path.join(paths.gameDir(versionId), 'mods'));
+    return files.some((name) => /^(preview_)?OptiFine.*\.jar$/i.test(name));
+  } catch {
+    return false;
+  }
 }
 
-module.exports = { listVersions, install, findInstalled };
+/**
+ * 某些 Minecraft 版本是否已安装过 OptiFine（用于光影加载器引导）。
+ * 原地安装后版本 id 不再带 OptiFine 前缀，因此按 libraries 判断；
+ * Forge 模组模式不会写 libraries，改为检查 mods 目录。
+ */
+async function findInstalled(mcVersion, targetVersionId) {
+  const mc = String(mcVersion || '').trim();
+  const target = String(targetVersionId || '').trim();
+  const dir = paths.dirs.versions();
+  let ids = [];
+  if (target) {
+    ids = [target];
+  } else {
+    try {
+      ids = (await fsp.readdir(dir, { withFileTypes: true }))
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => entry.name);
+    } catch {
+      return [];
+    }
+  }
+  const result = [];
+  for (const id of ids) {
+    const json = await paths.readJson(path.join(dir, id, `${id}.json`), null);
+    if (!json) continue;
+    const gameVersion = json.inheritsFrom || json.id || id;
+    if (gameVersion !== mc) continue;
+    const libs = (json.libraries || []).map((lib) => lib.name || '').join(' ');
+    const hasLib = /optifine:OptiFine/i.test(libs);
+    if (!hasLib && !(await hasOptiFineMod(id))) continue;
+    result.push({ id, gameVersion, loader: 'optifine', mode: hasLib ? 'tweak' : 'mod' });
+  }
+  return result;
+}
+
+function forgeVersion(json, mc) {
+  const lib = (json.libraries || []).find((item) => /^net\.minecraftforge:(forge|fmlloader):/.test(item.name || ''));
+  return lib ? lib.name.split(':')[2].replace(`${mc}-`, '') : '';
+}
+
+function isForgeCompatible(build, mc, version) {
+  const required = String(build.forge || '').trim().replace(`${mc}-`, '');
+  const actual = String(version || '').trim().replace(`${mc}-`, '');
+  return Boolean(required && actual && /^\d+(\.\d+)+$/.test(required) && required === actual);
+}
+
+module.exports = { listVersions, install, findInstalled, forgeVersion, isForgeCompatible };

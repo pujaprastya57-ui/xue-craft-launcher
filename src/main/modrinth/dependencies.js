@@ -281,7 +281,7 @@ function createSession({ gameVersion, loader }) {
 }
 
 /** 解析光影包需要的加载器，并给出与当前渲染引擎的兼容性 */
-async function resolveShaderLoaders(project, version, loader, session, gameVersion) {
+async function resolveShaderLoaders(project, version, loader, session, gameVersion, targetVersionId) {
   const tags = new Set([...(version?.loaders || []), ...(project?.loaders || [])]);
   const result = [];
 
@@ -316,7 +316,7 @@ async function resolveShaderLoaders(project, version, loader, session, gameVersi
       optifineAvailable = available.length > 0;
       mcSupported = optifineAvailable;
       supported = (!loader || meta.engines.includes(loader)) && mcSupported;
-      const installedOf = await optifineLoader.findInstalled(optifineMc).catch(() => []);
+      const installedOf = await optifineLoader.findInstalled(optifineMc, targetVersionId).catch(() => []);
       optifineInstalled = installedOf.length > 0;
       optifineInstalledId = (installedOf[0] && installedOf[0].id) || '';
     }
@@ -434,7 +434,14 @@ async function resolve(payload = {}) {
 
   // 光影包：不解析 Mod 依赖，改为提示光影加载器
   if (type === 'shader') {
-    const shaderLoaders = await resolveShaderLoaders(project, chosen, loader, session, gameVersion);
+    const shaderLoaders = await resolveShaderLoaders(
+      project,
+      chosen,
+      loader,
+      session,
+      gameVersion,
+      payload.targetVersionId
+    );
     const installed = await scanInstalled(payload.targetVersionId);
     for (const item of shaderLoaders) {
       if (item.role !== 'loader' || !item.slug) continue;

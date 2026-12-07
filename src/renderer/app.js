@@ -15,8 +15,6 @@ const state = {
   manifest: [],
   manifestType: 'release',
   selectedVersion: '',
-  downloadTab: 'vanilla',
-  loadedLoaderMc: '',
   running: false,
   installing: false,
   update: { checking: false, downloading: false, info: null },
@@ -44,7 +42,7 @@ const state = {
 const VIEW_META = {
   home: ['启动游戏', '选择版本，一键进入世界'],
   versions: ['版本管理', '修复、删除与打开本地版本目录'],
-  download: ['下载游戏', '原版全版本与 Mod 加载器安装'],
+  download: ['下载游戏', '下载时选择 Mod 加载器与版本'],
   modrinth: ['资源中心', 'Mod、整合包、资源包、光影与数据包'],
   account: ['账户', '微软正版账号登录与切换'],
   settings: ['设置', '内存、Java、版本隔离与下载选项'],
@@ -89,7 +87,14 @@ function friendlyError(err) {
   return msg.replace(/Error invoking remote method '[^']+':\s*(Error:\s*)?/, '');
 }
 
+let lastToast = { key: '', at: 0 };
+
 function toast(message, type = 'info', timeout = 3600) {
+  // 同一提示在短时间内重复触发时只保留一条，避免连续点击/重试刷屏
+  const key = `${type}:${message}`;
+  const now = Date.now();
+  if (key === lastToast.key && now - lastToast.at < 1500) return;
+  lastToast = { key, at: now };
   const el = document.createElement('div');
   el.className = `toast ${type}`;
   el.textContent = message;
@@ -236,7 +241,6 @@ function switchView(view) {
   $('#viewSubtitle').textContent = subtitle;
   if (view === 'versions') refreshVersions();
   if (view === 'modrinth' && state.modrinth.hits.length === 0) searchModrinth(true);
-  if (view === 'download') ensureLoaderMcOptions();
   if (view === 'account') renderAccounts();
 }
 
@@ -506,10 +510,10 @@ function renderManifest() {
     .join('');
 }
 
-async function installVanilla(id) {
+async function installVanilla(id, options = {}) {
   if (!beginInstall('安装中')) return;
   try {
-    const result = await api.installVersion(id);
+    const result = await api.installVersion({ mc: id, ...options });
     if (result.failedCount) toast(`安装完成，${result.failedCount} 个文件失败，可稍后「修复」`, 'info', 5000);
     else toast(`${id} 安装完成`, 'success');
     await refreshVersions();
@@ -527,107 +531,85 @@ async function installVanilla(id) {
   }
 }
 
-/* ---------------- 加载器 ---------------- */
-function ensureLoaderMcOptions() {
-  const select = $('#loaderMcVersion');
-  if (select.options.length > 1) return;
-  const releases = state.manifest.filter((v) => v.type === 'release').map((v) => v.id);
-  const all = state.manifest.map((v) => v.id);
-  const options = Array.from(new Set([...releases, ...all]));
-  select.innerHTML = options.map((id) => `<option value="${esc(id)}">${esc(id)}</option>`).join('');
-  if (state.selectedVersion) {
-    const info = selectedVersionInfo();
-    const base = info ? info.gameVersion : '';
-    if (base) select.value = base;
-  }
-  loadLoaderVersions();
+async function showGameSetup(mc) {
+  if (state.installing) return;
+  openModal(`
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="setupTitle">
+      <div class="modal-head"><div style="flex:1"><h3 id="setupTitle">安装 Minecraft ${esc(mc)}</h3><p class="muted">选择 Mod 加载器及其版本。</p></div><button class="icon-btn" data-close-modal aria-label="关闭">×</button></div>
+      <div class="modal-section form-grid">
+        <div class="field"><label for="setupLoader">Mod 加载器</label><select id="setupLoader"><option value="vanilla">不安装（原版）</option><option value="fabric">Fabric</option><option value="forge">Forge</option><option value="neoforge">NeoForge</option></select></div>
+        <div class="field"><label for="setupLoaderVersion">加载器版本</label><select id="setupLoaderVersion" disabled><option value="">无需选择</option></select></div>
+      </div>
+      <div class="hint" id="setupHint" role="status">正在查询兼容版本…</div>
+      <p class="hint">加载器安装后不可添加或切换。Mod（含 Iris、Oculus 等光影支持 Mod）请在安装游戏后到资源中心的 Mod 分类下载；光影包在光影分类下载。</p>
+      <div class="modal-actions"><button class="ghost-btn" data-close-modal>取消</button><button class="primary-btn" id="setupConfirm" disabled>开始安装</button></div>
+    </div>`);
+  const loader = $('#setupLoader');
+  loader.focus();
+  const version = $('#setupLoaderVersion');
+  const hint = $('#setupHint');
+  const confirm = $('#setupConfirm');
+  let request = 0;
+  let loaderReady = false;
+  const update = async (reloadLoader) => {
+    const seq = ++request;
+    if (reloadLoader) loaderReady = false;
+    confirm.disabled = true;
+    hint.textContent = '正在查询兼容版本…';
+    try {
+      if (reloadLoader) {
+        version.disabled = true;
+        version.innerHTML = '<option value="">加载中…</option>';
+        let items = [];
+        let recommended = '';
+        if (loader.value === 'fabric') {
+          items = (await api.loaders.fabricVersions(mc)).map((v) => ({ value: v.version, label: v.version + (v.stable ? '（稳定）' : '') }));
+        } else if (loader.value !== 'vanilla') {
+          const data = await (loader.value === 'forge' ? api.loaders.forgeVersions(mc) : api.loaders.neoForgeVersions(mc));
+          recommended = data.recommended || '';
+          items = data.versions.map((v) => ({ value: v.artifact, label: v.loader }));
+        }
+        if (seq !== request || !confirm.isConnected) return;
+        version.innerHTML = items.length ? items.map((v) => `<option value="${esc(v.value)}">${esc(v.label)}</option>`).join('') : '<option value="">无需选择</option>';
+        if (loader.value !== 'vanilla' && !items.length) {
+          version.innerHTML = '<option value="">暂无可用版本</option>';
+          hint.textContent = '当前游戏版本暂无此加载器，请选择其他加载器或原版。';
+          return;
+        }
+        const match = items.find((v) => recommended && (v.value === recommended || v.value.endsWith(recommended)));
+        if (match) version.value = match.value;
+        version.disabled = loader.value === 'vanilla';
+        loaderReady = loader.value === 'vanilla' || !!version.value;
+      }
+      if (!loaderReady || seq !== request || !confirm.isConnected) return;
+      hint.textContent = loader.value === 'vanilla' ? '将安装原版游戏。' : '已列出可用加载器版本，请确认后安装。';
+      confirm.disabled = false;
+    } catch (err) {
+      if (seq !== request || !confirm.isConnected) return;
+      loaderReady = false;
+      confirm.disabled = true;
+      hint.textContent = `加载器列表获取失败：${friendlyError(err)}。请重新选择加载器以重试。`;
+    }
+  };
+  loader.closest('[role="dialog"]').addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeModal();
+    }
+  });
+  loader.addEventListener('change', () => update(true));
+  version.addEventListener('change', () => update(false));
+  confirm.addEventListener('click', () => {
+    const options = { loader: loader.value, loaderVersion: version.value };
+    closeModal();
+    installVanilla(mc, options);
+  });
+  await update(true);
 }
 
-async function loadLoaderVersions() {
-  const mc = $('#loaderMcVersion').value;
-  const type = $('#loaderType').value;
-  const select = $('#loaderVersion');
-  const hint = $('#loaderHint');
-  if (!mc) return;
-  select.innerHTML = '<option>加载中…</option>';
-  select.disabled = true;
-  hint.textContent = '正在获取加载器版本列表…';
-  try {
-    let data;
-    let recommended = '';
-    if (type === 'fabric') {
-      data = (await api.loaders.fabricVersions(mc)).map((v) => ({ value: v.version, label: v.version + (v.stable ? '（稳定）' : '') }));
-    } else if (type === 'forge') {
-      const result = await api.loaders.forgeVersions(mc);
-      recommended = result.recommended || '';
-      data = result.versions.map((v) => ({ value: v.artifact, label: v.loader }));
-    } else if (type === 'optifine') {
-      // OptiFine 由后端自动下载、注入并注册版本，这里只选择 build
-      const list = await api.optifine.versions(mc);
-      data = list.map((v) => ({
-        value: `${v.type}|${v.patch}`,
-        label: `${v.selfVersion}${v.preview ? '（预览版）' : '（正式版）'}${v.forge ? ` · Forge ${v.forge}` : ''}`,
-      }));
-      recommended = list[0] ? `${list[0].type}|${list[0].patch}` : '';
-    } else {
-      const result = await api.loaders.neoForgeVersions(mc);
-      recommended = result.recommended || '';
-      data = result.versions.map((v) => ({ value: v.artifact, label: v.loader }));
-    }
-    if (!data.length) {
-      select.innerHTML = '<option value="">无可用版本</option>';
-      select.disabled = true;
-      hint.textContent = `${mc} 没有找到可用的 ${type} 版本`;
-      return;
-    }
-    select.disabled = false;
-    select.innerHTML = data.map((d) => `<option value="${esc(d.value)}">${esc(d.label)}</option>`).join('');
-    if (recommended) {
-      const match = data.find((d) => d.value.endsWith(recommended) || d.value === recommended);
-      if (match) select.value = match.value;
-    }
-    hint.textContent =
-      type === 'optifine'
-        ? `已找到 ${data.length} 个 OptiFine 版本，默认选择最新正式版；安装后会自动加入版本列表。`
-        : `已找到 ${data.length} 个可用版本，推荐安装最新稳定版。`;
-  } catch (err) {
-    select.innerHTML = '<option value="">获取失败</option>';
-    hint.textContent = `获取版本失败：${friendlyError(err)}`;
-  }
-}
 
-async function installLoader() {
-  const mc = $('#loaderMcVersion').value;
-  const type = $('#loaderType').value;
-  const version = $('#loaderVersion').value;
-  if (!mc || !version) return;
-  if (!beginInstall('安装加载器')) return;
-  $('#btnInstallLoader').disabled = true;
-  try {
-    let result;
-    if (type === 'optifine') {
-      const [ofType, ofPatch] = version.split('|');
-      result = await api.optifine.install({ mc, type: ofType, patch: ofPatch });
-      toast(`OptiFine ${result.selfVersion} 已注册为版本 ${result.id}`, 'success', 6000);
-    } else {
-      result = await api.loaders.install({ type, mc, version });
-      toast(`${loaderName({ loader: type })} 安装完成`, 'success');
-    }
-    await refreshVersions();
-    if (result && result.id) {
-      state.selectedVersion = result.id;
-      await api.config.save({ selectedVersion: result.id });
-      renderVersions();
-    }
-    setStatus('就绪');
-  } catch (err) {
-    setStatus('安装失败', 'error');
-    toast(`加载器安装失败：${friendlyError(err)}`, 'error', 8000);
-  } finally {
-    $('#btnInstallLoader').disabled = false;
-    setInstalling(false);
-  }
-}
+
+
 
 /* ---------------- Modrinth ---------------- */
 /** 资源列表请求序号：新的搜索会让旧的翻译结果失效 */
@@ -941,7 +923,10 @@ async function openProjectModal(projectId, source = 'modrinth') {
 
     const needTarget = type !== 'modpack';
     const targetOptions = state.versions
-      .map((v) => `<option value="${esc(v.id)}" ${v.id === state.selectedVersion ? 'selected' : ''}>${esc(v.id)}（${esc(v.gameVersion)}）</option>`)
+      .map(
+        (v) =>
+          `<option value="${esc(v.id)}" ${v.id === state.selectedVersion ? 'selected' : ''}>${esc(v.id)}（${loaderName(v)} · ${esc(v.gameVersion)}）</option>`
+      )
       .join('');
 
     const zh = window.XueCraftZh.knownFor(project.slug, project.title, project.project_type || type);
@@ -1250,15 +1235,10 @@ function showModDependencyGate(payload, data, query) {
   });
 }
 
-/** 光影加载器弹窗：识别 Iris / Oculus / OptiFine 等，可直接在启动器内安装 */
-function showShaderGate(data, query, bridge = {}) {
-  // 默认走 Modrinth；CurseForge 传入自己的依赖刷新与安装函数，保持两套来源完全独立
-  const fetchDeps = bridge.reload || (() => api.modrinth.dependencies(query));
-  const runInstall = bridge.install || ((payload) => api.modrinth.install(payload));
+/** 光影加载器弹窗：显示兼容状态，引导到资源中心下载所需 Mod */
+function showShaderGate(data) {
   return new Promise((resolve) => {
-    let latest = data;
-    // OptiFine 安装后会注册成独立版本，光影必须装进该版本的 shaderpacks
-    let installedOptiFineId = '';
+    const latest = data;
 
     const render = () => {
       const all = latest.shaderLoaders || [];
@@ -1266,15 +1246,8 @@ function showShaderGate(data, query, bridge = {}) {
       const renderers = all.filter((item) => item.role !== 'loader');
       const known = loaders.length > 0;
       const supported = loaders.filter((item) => item.supported);
-      const primary =
-        supported.find((item) => !item.installed && item.installable) ||
-        supported.find((item) => !item.installed) ||
-        supported[0] ||
-        loaders[0] ||
-        null;
       const mismatch = known && !supported.length;
-      const manualOnly =
-        known && supported.length > 0 && !supported.some((item) => item.installable || item.installed);
+      const needsMods = !supported.some((item) => item.installed);
       const zh = latest.project ? window.XueCraftZh.knownFor(latest.project.slug, latest.project.title, 'shader') : null;
       const projectTitle = zh ? zh.zh : latest.project.title;
 
@@ -1288,9 +1261,7 @@ function showShaderGate(data, query, bridge = {}) {
         const versions = (item.gameVersions || []).slice(0, 8).join(', ');
         const action = item.installed
           ? ''
-          : item.installable
-            ? `<button class="ghost-btn slim" data-shader-install="${esc(item.key)}">在启动器安装</button>`
-            : `<span class="dep-meta">${item.error ? esc(item.error) : item.supported ? '需手动安装' : '当前版本不匹配'}</span>`;
+          : `<span class="dep-meta">${item.supported ? '请到资源中心的 Mod 分类搜索并下载所需 Mod' : '请先选择兼容的游戏版本与加载器'}</span>`;
         return `
         <div class="dep-item ${item.supported ? '' : 'required'}">
           <div class="dep-icon">${item.icon ? `<img src="${esc(item.icon)}" alt="" loading="lazy" />` : '✦'}</div>
@@ -1320,8 +1291,8 @@ function showShaderGate(data, query, bridge = {}) {
             : ''
         }
         ${
-          manualOnly
-            ? `<div class="dep-warning">当前版本（${esc(latest.mcVersion || '')}）没有可在启动器内自动安装的光影加载器，请先手动安装上表标注「兼容当前版本」的加载器，再继续安装光影。</div>`
+          needsMods
+            ? `<div class="dep-warning">请到资源中心的 Mod 分类搜索 Iris、Oculus 等所需光影支持 Mod，选择兼容当前游戏版本与加载器的版本下载，再继续安装光影包。</div>`
             : ''
         }
         ${
@@ -1338,14 +1309,10 @@ function showShaderGate(data, query, bridge = {}) {
                 .join('')}</div></div>`
             : ''
         }
-        <div class="hint">可直接在启动器内安装兼容的光影加载器，无需打开浏览器；光影文件会放入当前版本的 shaderpacks 文件夹。</div>
+        <div class="hint">光影支持 Mod 统一在资源中心的 Mod 分类下载；光影包会放入当前版本的 shaderpacks 文件夹。</div>
         <div class="modal-actions">
           <button class="ghost-btn" id="shCancel">取消</button>
-          ${
-            primary && !primary.installed && primary.installable
-              ? `<button class="ghost-btn" id="shInstall">在启动器安装 ${esc(primary.name)}</button>`
-              : ''
-          }
+          <button class="ghost-btn" id="shGoMods">去 Mod 下载</button>
           <button class="primary-btn" id="shContinue">${
             supported.some((item) => item.installed) ? '继续安装光影' : '我已安装，继续安装光影'
           }</button>
@@ -1357,74 +1324,20 @@ function showShaderGate(data, query, bridge = {}) {
         resolve(result);
       };
 
-      const reload = async () => {
-        const fresh = await fetchDeps().catch(() => null);
-        if (fresh && fresh.ok && fresh.kind === 'shader') {
-          latest = fresh;
-          const optifine = (latest.shaderLoaders || []).find(
-            (item) => item.key === 'optifine' && item.installedVersionId
-          );
-          if (optifine) installedOptiFineId = optifine.installedVersionId;
-          render();
-        } else {
-          toast('无法重新读取光影加载器信息，请稍后重试', 'error', 5000);
-        }
-      };
 
-      const installLoader = async (item, button) => {
-        if (!item || !item.installable || (button && button.disabled)) return;
-        const oldText = button ? button.textContent : '';
-        if (button) {
-          button.disabled = true;
-          button.textContent = '安装中…';
-        }
-        try {
-          if (item.key === 'optifine') {
-            const mcVersion = latest.mcVersion || query.gameVersion;
-            const result = await api.optifine.install({ mc: mcVersion });
-            installedOptiFineId = result.id;
-            toast(`OptiFine ${result.selfVersion} 已安装并注册为版本 ${result.id}`, 'success', 6000);
-          } else {
-            await runInstall({
-              projectId: item.projectId,
-              versionId: item.versionId,
-              contentType: 'mod',
-              targetVersionId: query.targetVersionId,
-              loader: query.loader || '',
-              installDependencies: true,
-            });
-            toast(`${item.name} 已安装`, 'success', 2600);
-          }
-          await reload();
-        } catch (err) {
-          toast(`光影加载器安装失败：${friendlyError(err)}`, 'error', 6000);
-          if (button) {
-            button.disabled = false;
-            button.textContent = oldText;
-          }
-        }
-      };
-
-      $$('#modalRoot [data-shader-install]').forEach((button) => {
-        button.addEventListener('click', () => {
-          const item = all.find((entry) => entry.key === button.dataset.shaderInstall);
-          installLoader(item, button);
-        });
+      $('#shGoMods').addEventListener('click', () => {
+        finish({ proceed: false });
+        $('#modrinthTabs button[data-type="mod"]').click();
+        switchView('modrinth');
       });
       $('#shClose').addEventListener('click', () => finish({ proceed: false }));
       $('#shCancel').addEventListener('click', () => finish({ proceed: false }));
       $('#shContinue').addEventListener('click', () => {
-        // 如果本次弹窗内刚安装 OptiFine，后续光影安装目标切换到新注册的版本
         const target =
-          installedOptiFineId ||
           (supported.find((item) => item.key === 'optifine' && item.installedVersionId) || {}).installedVersionId ||
           '';
         finish({ proceed: true, installDependencies: true, targetVersionId: target || undefined });
       });
-      const installBtn = $('#shInstall');
-      if (installBtn && primary) {
-        installBtn.addEventListener('click', () => installLoader(primary, installBtn));
-      }
     };
 
     render();
@@ -1692,11 +1605,7 @@ async function runDependencyGate(payload, type, source = 'modrinth') {
   }
 
   if (type === 'shader') {
-    return showShaderGate(
-      data,
-      query,
-      isCf ? { reload: () => api.curseforge.dependencies(query), install: (p) => api.curseforge.install(p) } : {}
-    );
+    return showShaderGate(data);
   }
   return isCf ? showCurseForgeDependencyGate(payload, data, query) : showModDependencyGate(payload, data, query);
 }
@@ -1719,7 +1628,7 @@ async function installFromModal() {
     if (type === 'mod' || type === 'shader') {
       const info = state.versions.find((v) => v.id === target);
       if (type === 'mod' && (!info || info.loader === 'vanilla' || !info.loader)) {
-        toast('该版本为原版，安装 Mod 前请先安装 Fabric/Forge/NeoForge', 'error', 5000);
+        toast('该版本为原版，请重新下载游戏并在安装时选择 Fabric/Forge/NeoForge，再安装 Mod', 'error', 5000);
         return;
       }
       // 光影允许在原版上继续：后续会引导安装 OptiFine 等光影加载器
@@ -1741,7 +1650,7 @@ async function installFromModal() {
       openProjectModal(source === 'curseforge' ? project.id : project.slug || project.id, source).catch(() => {});
       return;
     }
-    // OptiFine 自动安装后会把光影目标切换到新注册的 OptiFine 版本
+    // OptiFine 原地写入当前版本：目标版本 id 保持不变，光影直接装到同一版本
     if (type === 'shader' && gate.targetVersionId) {
       payload.targetVersionId = gate.targetVersionId;
       payload.loader = 'optifine';
@@ -1754,7 +1663,7 @@ async function installFromModal() {
         }
         targetSelect.value = gate.targetVersionId;
       }
-      toast(`光影将安装到 OptiFine 版本 ${gate.targetVersionId}`, 'info', 4200);
+      toast(`光影将安装到版本 ${gate.targetVersionId}（已含 OptiFine）`, 'info', 4200);
     }
     payload.installDependencies = source === 'curseforge' ? false : gate.installDependencies !== false;
   }
@@ -2221,8 +2130,11 @@ async function testCfApiKey() {
 }
 
 /* ---------------- 样式辅助：弹窗与进度 ---------------- */
+let modalTrigger = null;
+
 function openModal(html) {
   const root = $('#modalRoot');
+  if (!root.classList.contains('open')) modalTrigger = document.activeElement;
   root.innerHTML = html;
   root.classList.add('open');
 }
@@ -2231,6 +2143,8 @@ function closeModal() {
   const root = $('#modalRoot');
   root.classList.remove('open');
   root.innerHTML = '';
+  if (modalTrigger?.isConnected) modalTrigger.focus();
+  modalTrigger = null;
 }
 
 function showProgress(p) {
@@ -2409,17 +2323,6 @@ function bindEvents() {
     }
   });
 
-  $('#downloadTabs').addEventListener('click', (e) => {
-    const btn = e.target.closest('button[data-tab]');
-    if (!btn) return;
-    $$('#downloadTabs button').forEach((b) => b.classList.toggle('active', b === btn));
-    state.downloadTab = btn.dataset.tab;
-    $$('#view-download .tab-panel').forEach((p) =>
-      p.classList.toggle('active', p.id === `tab-${state.downloadTab}`)
-    );
-    if (state.downloadTab === 'loader') ensureLoaderMcOptions();
-  });
-
   $('#releaseFilter').addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-type]');
     if (!btn) return;
@@ -2441,15 +2344,8 @@ function bindEvents() {
     const btn = e.target.closest('button[data-install]');
     if (!btn || btn.disabled) return;
     const id = btn.dataset.install;
-    btn.disabled = true;
-    btn.textContent = '安装中';
-    installVanilla(id);
+    showGameSetup(id);
   });
-
-  $('#loaderMcVersion').addEventListener('change', loadLoaderVersions);
-  $('#loaderType').addEventListener('change', loadLoaderVersions);
-  $('#btnInstallLoader').addEventListener('click', installLoader);
-  $('#loaderMcVersion').addEventListener('focus', ensureLoaderMcOptions, { once: true });
 
   $('#modrinthTabs').addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-type]');

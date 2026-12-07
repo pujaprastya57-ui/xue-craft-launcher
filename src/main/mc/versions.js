@@ -6,12 +6,13 @@ const path = require('node:path');
 const paths = require('../core/paths');
 
 function detectLoader(json) {
+  // 原地加装后版本可能不再有 inheritsFrom，统一按 libraries 判断
   const libs = (json.libraries || []).map((l) => l.name || '').join(' ');
-  if (json.inheritsFrom && /net\.fabricmc/.test(libs)) return 'fabric';
-  if (json.inheritsFrom && /net\.neoforged/.test(libs)) return 'neoforge';
-  if (json.inheritsFrom && /net\.minecraftforge/.test(libs)) return 'forge';
-  // OptiFine 自动安装生成的是 inheritsFrom 原版的 LaunchWrapper 版本
-  if (json.inheritsFrom && /optifine:OptiFine/i.test(libs)) return 'optifine';
+  if (/net\.fabricmc/.test(libs)) return 'fabric';
+  if (/net\.neoforged/.test(libs)) return 'neoforge';
+  if (/net\.minecraftforge/.test(libs)) return 'forge';
+  // OptiFine 自动安装生成的是 LaunchWrapper + optifine:OptiFine 库
+  if (/optifine:OptiFine/i.test(libs)) return 'optifine';
   if (json.inheritsFrom) return 'loader';
   return null;
 }

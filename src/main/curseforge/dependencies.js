@@ -171,14 +171,14 @@ async function resolveShaderLoaders(project, version, loader, gameVersion, targe
     if (renderer.manual) {
       // OptiFine 不在 CurseForge 上，改用 BMCLAPI 镜像版本列表；安装后注册为独立版本
       const available = await optifineLoader.listVersions(gameVersion).catch(() => []);
-      const installedOf = await optifineLoader.findInstalled(gameVersion).catch(() => []);
+      const installedOf = await optifineLoader.findInstalled(gameVersion, targetVersionId).catch(() => []);
       item.supported = renderer.engines.includes(engineLoader) && available.length > 0;
       item.installable = item.supported;
       item.installed = installedOf.length > 0;
       item.installedVersionId = (installedOf[0] && installedOf[0].id) || '';
       item.gameVersions = available.length ? [gameVersion] : [];
       item.description = item.supported
-        ? '可在启动器内自动下载并注册 OptiFine 版本，无需手动双击 jar。'
+        ? '可在启动器内自动安装：原版版本写入启动参数，Forge 版本直接作为模组放入 mods。'
         : 'OptiFine 暂未发布该游戏版本。';
       if (!available.length) item.error = `OptiFine 暂未发布 Minecraft ${gameVersion} 的版本`;
       result.push(item);

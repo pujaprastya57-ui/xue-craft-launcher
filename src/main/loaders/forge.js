@@ -108,7 +108,8 @@ async function ensureVanilla(mcVersion, report) {
   const existing = await meta.readLocalVersionJson(mcVersion);
   if (existing) return;
   if (report) report({ phase: 'loader', message: `正在安装原版 ${mcVersion}` });
-  await installer.installVersion(mcVersion, { report });
+  const result = await installer.installVersion(mcVersion, { report });
+  if (result.failedCount) throw new Error(`原版依赖下载失败：${result.failedCount} 个文件`);
 }
 
 /** 安装 Forge / NeoForge（调用官方安装器） */
@@ -152,6 +153,7 @@ async function installForgeLike({
 
   if (report) report({ phase: 'loader', message: '正在校验加载器依赖库' });
   const result = await installer.installVersion(expectedId, { report });
+  if (result.failedCount) throw new Error(`加载器依赖下载失败：${result.failedCount} 个文件`);
   return {
     id: expectedId,
     loader: distributor,

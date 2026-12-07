@@ -13,6 +13,7 @@ const microsoft = require('./auth/microsoft');
 const fabric = require('./loaders/fabric');
 const forge = require('./loaders/forge');
 const optifine = require('./loaders/optifine');
+const augment = require('./loaders/augment');
 const modrinthApi = require('./modrinth/api');
 const modrinthInstaller = require('./modrinth/installer');
 const modrinthDeps = require('./modrinth/dependencies');
@@ -245,10 +246,9 @@ function registerIpc(getWindow) {
   ipcMain.handle('versions:saves', (_e, id) => versions.listSaves(assertVersionId(id)));
   ipcMain.handle('versions:openDir', (_e, id) => shell.openPath(paths.dirs.version(assertVersionId(id))));
 
-  ipcMain.handle('mc:install', async (_e, versionId) =>
-    exclusive(`下载 ${versionId}`, () =>
-      installer.installVersion(assertVersionId(versionId), { report: reporter('install', versionId) })
-    )
+  const setup = require('./loaders/setup');
+  ipcMain.handle('mc:install', async (_e, input) =>
+    exclusive('下载游戏', () => setup.install(input, { report: reporter('install', typeof input === 'string' ? input : input.mc) }))
   );
   ipcMain.handle('mc:repair', async (_e, versionId) =>
     exclusive(`修复 ${versionId}`, () =>
@@ -262,22 +262,32 @@ function registerIpc(getWindow) {
   ipcMain.handle('loaders:neoForgeVersions', (_e, mc) => forge.listNeoForgeVersions(mc));
   // OptiFine：列表来自 BMCLAPI 镜像；安装在后端完成下载、Patcher 注入与版本注册
   ipcMain.handle('optifine:versions', (_e, mc) => optifine.listVersions(mc));
-  ipcMain.handle('optifine:install', async (_e, { mc, type, patch }) =>
+  ipcMain.handle('optifine:install', async (_e, { mc, type, patch, targetVersionId }) =>
     exclusive('安装 OptiFine', async () => {
       const gameVersion = assertVersionId(mc);
+      if (!targetVersionId) throw new Error('补装 OptiFine 必须指定目标版本');
+      const target = assertVersionId(targetVersionId);
       const report = reporter('loader', `OptiFine ${gameVersion}`);
-      return optifine.install(gameVersion, { type, patch, report });
+      try {
+        // 传 targetVersionId 时原地写入选中版本，不新建版本实例
+        const options = await setup.shaderOptions(target);
+        const selected = type !== undefined || patch !== undefined
+          ? options.shaders.find((item) => item.value === `optifine:${type}|${patch}`)
+          : options.shaders.find((item) => item.value.startsWith('optifine:'));
+        if (!selected) throw new Error('没有与目标版本确认兼容的 OptiFine 构建');
+        const result = await setup.installShader({ targetVersionId: target, shader: selected.value }, { report: (event) => { if (event.phase !== 'done') report(event); } });
+        report({ phase: 'done', message: 'OptiFine 安装完成', completed: 1, total: 1 });
+        return result;
+      } catch (err) {
+        // 失败时也发送 done，避免进度卡停在原地
+        report({ phase: 'done', message: `OptiFine 安装失败：${err.message}`, completed: 1, total: 1 });
+        throw err;
+      }
     })
   );
-  ipcMain.handle('loaders:install', async (_e, { type, mc, version }) =>
-    exclusive('安装加载器', async () => {
-      const report = reporter('loader', `${type} ${version}`);
-      if (type === 'fabric') return fabric.installFabric(mc, version, { report });
-      if (type === 'forge') return forge.installForge(mc, version, { report });
-      if (type === 'neoforge') return forge.installNeoForge(mc, version, { report });
-      throw new Error(`未知的加载器类型：${type}`);
-    })
-  );
+  ipcMain.handle('loaders:install', async () => {
+    throw new Error('加载器只能在下载游戏时选择，安装后不能添加或切换加载器');
+  });
 
   // ---------- Modrinth ----------
   ipcMain.handle('modrinth:search', (_e, options) => modrinthApi.search(options || {}));

@@ -89,7 +89,7 @@ async function installContent({
   loader = '',
   report,
 }) {
-  const { gameVersion, loader: targetLoader } = await versionContext(targetVersionId);
+  const { gameVersion, loader: targetLoader, json } = await versionContext(targetVersionId);
   let chosen = null;
   if (versionId) {
     chosen = await api.getVersion(projectId, versionId);
@@ -108,7 +108,8 @@ async function installContent({
   if (!fs.existsSync(path.join(gameDir, `${targetVersionId}.json`))) {
     throw new Error(`目标版本「${targetVersionId}」尚未安装完成，无法安装资源`);
   }
-  if (['mod', 'shader'].includes(contentType) && targetLoader === 'vanilla') {
+  const hasOptiFine = /optifine:OptiFine/i.test(JSON.stringify(json.libraries || []));
+  if (targetLoader === 'vanilla' && (contentType === 'mod' || (contentType === 'shader' && !hasOptiFine))) {
     throw new Error('目标版本为原版，请先安装 Fabric / Forge / NeoForge 后再安装该资源');
   }
 

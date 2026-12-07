@@ -41,14 +41,23 @@ function accountsPath() {
 }
 
 async function readStore() {
-  const raw = await paths.readJson(accountsPath(), null);
-  if (!raw) return { accounts: [], activeId: '' };
+  let text;
   try {
-    const plain = vault.decrypt(raw.vault || '');
-    const data = JSON.parse(plain || '{}');
-    return { accounts: data.accounts || [], activeId: data.activeId || '' };
-  } catch {
-    return { accounts: [], activeId: '' };
+    text = await fsp.readFile(accountsPath(), 'utf8');
+  } catch (err) {
+    if (err.code === 'ENOENT') return { accounts: [], activeId: '' };
+    throw new Error('无法读取账号文件，已停止账号操作以保护原数据。', { cause: err });
+  }
+  try {
+    const raw = JSON.parse(text);
+    if (!raw || typeof raw.vault !== 'string' || !raw.vault) throw new Error('账号密文无效');
+    const data = JSON.parse(vault.decrypt(raw.vault));
+    if (!data || !Array.isArray(data.accounts) || typeof data.activeId !== 'string') {
+      throw new Error('账号数据格式无效');
+    }
+    return { accounts: data.accounts, activeId: data.activeId };
+  } catch (err) {
+    throw new Error('账号文件损坏或无法解密，已停止账号操作并保留原文件。', { cause: err });
   }
 }
 

@@ -29,7 +29,9 @@ contextBridge.exposeInMainWorld('xuecraft', {
   },
 
   manifest: (type) => invoke('mc:manifest', type),
-  installVersion: (id) => invoke('mc:install', id),
+  installVersion: (payload) => invoke('mc:install', payload),
+
+
   repairVersion: (id) => invoke('mc:repair', id),
 
   versions: {

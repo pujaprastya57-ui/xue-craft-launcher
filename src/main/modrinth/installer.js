@@ -99,6 +99,7 @@ async function installContent({
   depth = 0,
   // 用户在依赖引导弹窗中选择「跳过前置」时置为 false，只安装目标资源本身
   installDependencies = true,
+  strictDependencies = false,
 }) {
   const { gameVersion, loader: targetLoader } = await versionContext(targetVersionId);
   const versions = versionId
@@ -111,12 +112,24 @@ async function installContent({
   if (!chosen) throw new Error('没有与当前版本兼容的资源版本');
 
   const project = await api.getProject(projectId).catch(() => ({ title: projectId, slug: projectId }));
+  if (contentType === 'mod' && (project.slug === 'iris' || projectId === 'iris' || projectId === 'YL57xq9U' || chosen.project_id === 'YL57xq9U')) {
+    strictDependencies = true;
+    installDependencies = true;
+    loader = targetLoader;
+    if (!['fabric', 'neoforge'].includes(targetLoader)) throw new Error('Iris 仅支持具有兼容发行版的 Fabric / NeoForge');
+    paths.saveConfig({ isolation: true });
+  }
+  if (strictDependencies && (!(chosen.game_versions || []).includes(gameVersion) || !(chosen.loaders || []).includes(loader || targetLoader))) {
+    throw new Error('资源或前置依赖与当前游戏版本/加载器不兼容');
+  }
   // 资源统一安装到选中版本的隔离目录，确保不同版本的 Mod / 光影互不干扰
   const gameDir = paths.dirs.version(targetVersionId);
   if (!fs.existsSync(path.join(gameDir, `${targetVersionId}.json`))) {
     throw new Error(`目标版本「${targetVersionId}」尚未安装完成，无法安装资源`);
   }
-  if (['mod', 'shader'].includes(contentType) && targetLoader === 'vanilla') {
+  const context = await versionContext(targetVersionId);
+  const hasOptiFine = /optifine:OptiFine/i.test(JSON.stringify(context.json.libraries || []));
+  if (targetLoader === 'vanilla' && (contentType === 'mod' || (contentType === 'shader' && !hasOptiFine))) {
     throw new Error('目标版本为原版，请先安装 Fabric / Forge / NeoForge 后再安装该资源');
   }
   let targetDir;
@@ -132,26 +145,22 @@ async function installContent({
   const file = api.primaryFile(chosen);
   if (!file) throw new Error('该资源版本没有可下载文件');
   const dest = safeJoin(targetDir, file.filename);
-  if (report) report({ phase: 'download', message: `正在下载 ${project.title}`, completed: 0, total: 1 });
-  await downloadFile(file.url, dest, {
-    sha1: file.hashes && file.hashes.sha1,
-    size: file.size,
-    useMirror: false,
-    onProgress: (p) => report && report({ phase: 'download', message: `正在下载 ${project.title}`, completed: p.done, total: p.total }),
-  });
-
-  const installed = [{ title: project.title, filename: file.filename, path: dest }];
+  const installed = [];
 
   // 自动安装必需的前置依赖（仅 Mod；用户在引导中跳过时不安装，最多深入 6 层）
+  if (strictDependencies && depth >= 6 && (chosen.dependencies || []).some((dep) => dep.dependency_type === 'required' && !visited.has(dep.project_id || dep.version_id))) {
+    throw new Error('必需前置依赖层级过深，安装未完成');
+  }
   if (contentType === 'mod' && installDependencies !== false && depth < 6) {
     const required = (chosen.dependencies || []).filter(
-      (dep) => dep.dependency_type === 'required' && dep.project_id && !visited.has(dep.project_id)
+      (dep) => dep.dependency_type === 'required' && (dep.project_id || dep.version_id) && !visited.has(dep.project_id || dep.version_id)
     );
     for (const dep of required) {
-      visited.add(dep.project_id);
+      visited.add(dep.project_id || dep.version_id);
       try {
+        const dependencyProject = dep.project_id || (await api.getVersion(dep.version_id)).project_id;
         const depResult = await installContent({
-          projectId: dep.project_id,
+          projectId: dependencyProject,
           versionId: dep.version_id || undefined,
           targetVersionId,
           contentType: 'mod',
@@ -160,13 +169,23 @@ async function installContent({
           visited,
           depth: depth + 1,
           installDependencies,
+          strictDependencies,
         });
         installed.push(...depResult.installed);
       } catch (err) {
+        if (strictDependencies) throw new Error(`前置依赖安装失败：${err.message}`);
         if (report) report({ phase: 'download', message: `前置依赖安装失败：${err.message}` });
       }
     }
   }
+  if (report) report({ phase: 'download', message: `正在下载 ${project.title}`, completed: 0, total: 1 });
+  await downloadFile(file.url, dest, {
+    sha1: file.hashes && file.hashes.sha1,
+    size: file.size,
+    useMirror: false,
+    onProgress: (p) => report && report({ phase: 'download', message: `正在下载 ${project.title}`, completed: p.done, total: p.total }),
+  });
+  installed.unshift({ title: project.title, filename: file.filename, path: dest });
   // 改动点：顶层安装结束时发送 done，避免界面/任务栏进度停在 100% 不消失
   if (depth === 0 && report) {
     report({

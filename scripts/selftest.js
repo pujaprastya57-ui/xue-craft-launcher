@@ -91,6 +91,64 @@ async function main() {
     }
   };
 
+  await check('组合安装兼容性、失败回滚和重复安装保护', async () => {
+    const setup = require('../src/main/loaders/setup');
+    const optifine = require('../src/main/loaders/optifine');
+    const installer = require('../src/main/mc/installer');
+    const augment = require('../src/main/loaders/augment');
+    const originals = { list: optifine.listVersions, versions: modrinthApi.getVersions, install: installer.installVersion, loader: augment.applyLoader };
+    const id = 'setup-selftest-version';
+    const jsonFile = meta.versionJsonPath(id);
+    const modsDir = path.join(paths.dirs.version(id), 'mods');
+    fs.mkdirSync(modsDir, { recursive: true });
+    const existing = path.join(modsDir, 'user.jar');
+    fs.writeFileSync(existing, 'user');
+    try {
+      assert.deepEqual(setup.normalize('1.20.1'), { mc: '1.20.1', loader: 'vanilla', loaderVersion: '' });
+      optifine.listVersions = async () => [{ type: 'HD_U', patch: 'I6', forge: '47.1.0' }, { type: 'HD_U', patch: 'I5', forge: '' }];
+      const choices = await setup.setupOptions({ mc: '1.20.1', loader: 'forge', loaderVersion: '1.20.1-47.1.0' });
+      assert.deepEqual(choices.shaders.map((item) => item.value), ['optifine:HD_U|I6']);
+      assert.equal((await setup.setupOptions({ mc: '1.20.1', loader: 'forge', loaderVersion: '47.2.0' })).shaders.length, 0);
+      modrinthApi.getVersions = async () => [{ id: 'ok', game_versions: ['1.21.1'], loaders: ['neoforge'], files: [{ filename: 'iris.jar' }] }, { id: 'bad', game_versions: ['1.21.1'], loaders: ['fabric'], files: [{}] }];
+      assert.deepEqual((await setup.setupOptions({ mc: '1.21.1', loader: 'neoforge', loaderVersion: '21.1.1' })).shaders.map((item) => item.value), ['iris:ok']);
+      installer.installVersion = async (_id, { report }) => { await paths.writeJson(jsonFile, { id }); report({ phase: 'done' }); return { failedCount: 1 }; };
+      const events = [];
+      await assert.rejects(setup.install(id, { report: (event) => events.push(event) }), /依赖下载失败/);
+      assert.equal(fs.existsSync(jsonFile), false);
+      assert.equal(events.filter((event) => event.phase === 'done').length, 1);
+      installer.installVersion = async () => { await paths.writeJson(jsonFile, { id }); return { failedCount: 0 }; };
+      augment.applyLoader = async () => { fs.writeFileSync(path.join(modsDir, 'iris-new.jar'), 'new'); throw new Error('loader failure'); };
+      await assert.rejects(setup.install({ mc: id, loader: 'fabric', loaderVersion: '0.16.0' }), /loader failure/);
+      assert.equal(fs.existsSync(path.join(modsDir, 'iris-new.jar')), false);
+      assert.equal(fs.readFileSync(existing, 'utf8'), 'user');
+      await setup.install(id);
+      await assert.rejects(setup.install(id), /已存在/);
+      await paths.writeJson(jsonFile, { id, libraries: [{ name: 'net.fabricmc:fabric-loader:0.16.0' }] });
+      const getVersion = modrinthApi.getVersion;
+      const getProject = modrinthApi.getProject;
+      try {
+        modrinthApi.getProject = async () => ({ slug: 'iris', title: 'Iris' });
+        modrinthApi.getVersion = async (versionId) => {
+          if (versionId === 'broken-dependency') throw new Error('dependency unavailable');
+          return { id: 'iris-test', game_versions: [id], loaders: ['fabric'], files: [{ filename: 'iris-test.jar' }], dependencies: [{ dependency_type: 'required', project_id: 'dependency', version_id: 'broken-dependency' }] };
+        };
+        await assert.rejects(require('../src/main/modrinth/installer').installContent({ projectId: 'iris', versionId: 'iris-test', targetVersionId: id, strictDependencies: true }), /前置依赖安装失败/);
+        assert.equal(fs.existsSync(path.join(modsDir, 'iris-test.jar')), false);
+      } finally {
+        modrinthApi.getVersion = getVersion;
+        modrinthApi.getProject = getProject;
+      }
+      fs.writeFileSync(path.join(modsDir, 'iris-1.0.jar'), 'iris');
+      assert.equal((await setup.shaderOptions(id)).shaders.length, 0);
+    } finally {
+      optifine.listVersions = originals.list;
+      modrinthApi.getVersions = originals.versions;
+      installer.installVersion = originals.install;
+      augment.applyLoader = originals.loader;
+      fs.rmSync(paths.dirs.version(id), { recursive: true, force: true });
+    }
+  });
+
   await check('配置初始化', async () => {
     const cfg = paths.saveConfig({ memoryMax: 6144 });
     assert.equal(cfg.memoryMax, 6144);
@@ -130,6 +188,61 @@ async function main() {
     const dir = path.join(paths.root(), 'zip-test');
     await extractZipBuffer(zip, dir);
     assert.equal(fs.readFileSync(path.join(dir, 'mods', 'demo.txt'), 'utf8'), 'hello minecraft');
+  });
+
+  await check('账号读取失败时保留原文件', async () => {
+    const auth = require('../src/main/auth/microsoft');
+    const previousRoot = paths.root();
+    const testRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'xuecraft-accounts-'));
+    paths.init(testRoot);
+    const file = path.join(paths.loginRoot(), 'accounts.json');
+    try {
+      assert.deepEqual(await auth.listAccounts(), { accounts: [], activeId: '' });
+      const store = { accounts: [{ uuid: 'test-id', name: 'Test' }], activeId: 'test-id' };
+      const valid = JSON.stringify({ vault: Buffer.from(JSON.stringify(store)).toString('base64') });
+      fs.writeFileSync(file, valid);
+      assert.equal((await auth.listAccounts()).accounts[0].name, 'Test');
+      await auth.removeAccount('test-id');
+      assert.equal((await auth.listAccounts()).accounts.length, 0);
+      for (const damaged of ['{', 'null', '{}', JSON.stringify({ vault: 'invalid' }),
+        JSON.stringify({ vault: Buffer.from(JSON.stringify({ accounts: {}, activeId: '' })).toString('base64') })]) {
+        fs.writeFileSync(file, damaged);
+        await assert.rejects(auth.listAccounts(), /账号文件损坏或无法解密/);
+        await assert.rejects(auth.removeAccount('test-id'), /账号文件损坏或无法解密/);
+        assert.equal(fs.readFileSync(file, 'utf8'), damaged);
+      }
+      fs.writeFileSync(file, valid);
+      auth.setVault({ decrypt: () => { throw new Error('模拟解密失败'); } });
+      await assert.rejects(auth.removeAccount('test-id'), /账号文件损坏或无法解密/);
+      assert.equal(fs.readFileSync(file, 'utf8'), valid);
+    } finally {
+      auth.setVault({ decrypt: (text) => Buffer.from(text, 'base64').toString('utf8') });
+      paths.init(previousRoot);
+      fs.rmSync(testRoot, { recursive: true, force: true });
+    }
+  });
+
+  await check('OptiFine 检测遵循游戏目录隔离设置', async () => {
+    const optifine = require('../src/main/loaders/optifine');
+    const previousRoot = paths.root();
+    const testRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'xuecraft-optifine-'));
+    paths.init(testRoot);
+    try {
+      const id = 'test-forge';
+      await paths.writeJson(path.join(paths.dirs.version(id), `${id}.json`), { id, inheritsFrom: '1.20.1' });
+      const sharedMods = paths.ensureDirSync(path.join(paths.gameDir(), 'mods'));
+      fs.writeFileSync(path.join(sharedMods, 'OptiFine_test.jar'), 'test');
+      paths.saveConfig({ isolation: false });
+      assert.equal((await optifine.findInstalled('1.20.1', id)).length, 1);
+      paths.saveConfig({ isolation: true });
+      assert.equal((await optifine.findInstalled('1.20.1', id)).length, 0);
+      const isolatedMods = paths.ensureDirSync(path.join(paths.gameDir(id), 'mods'));
+      fs.writeFileSync(path.join(isolatedMods, 'preview_OptiFine_test.jar'), 'test');
+      assert.equal((await optifine.findInstalled('1.20.1', id)).length, 1);
+    } finally {
+      paths.init(previousRoot);
+      fs.rmSync(testRoot, { recursive: true, force: true });
+    }
   });
 
   let releaseCount = 0;
