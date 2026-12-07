@@ -1,18 +1,21 @@
 # xue Craft launcher
 
-当前最新版本：v1.6.15
+当前最新版本：v1.6.19（增量更新）；完整安装包版本：v1.6.17。
 
-> v1.6.2 及更早版本无法在线升级，请下载 v1.6.15 安装版覆盖安装一次；账号、存档与设置会自动保留。
+> **版本说明与致歉：** 由于制作失误，v1.6.18 版本出现内容丢失，因此直接升级至 v1.6.19。对由此带来的困扰，我们深表歉意。请直接更新或升级至 v1.6.19。
+>
+> v1.6.2 及更早版本无法在线升级，请先下载 v1.6.17 安装版覆盖安装，再更新至 v1.6.19；账号、存档与设置会自动保留。
 
 基于 Electron 的第三方非官方 Minecraft Windows 启动器，提供微软正版账号登录、游戏版本管理、加载器安装、Modrinth 与 CurseForge 资源检索与整合包更新等功能。
 
-[下载最新发行版](https://github.com/pujaprastya57-ui/xue-craft-launcher/releases/latest) · [v1.6.15 发布说明](https://github.com/pujaprastya57-ui/xue-craft-launcher/releases/tag/v1.6.15) · [☕ 爱发电支持](https://ifdian.net/a/nxueingnb)
+[下载最新发行版](https://github.com/pujaprastya57-ui/xue-craft-launcher/releases/latest) · [v1.6.19 发布说明](https://github.com/pujaprastya57-ui/xue-craft-launcher/releases/tag/v1.6.19) · [☕ 爱发电支持](https://ifdian.net/a/nxueingnb)
 
 ## 功能
 
 - 微软正版账号登录、账号切换与皮肤头像显示
 - Minecraft 原版全版本下载、版本隔离与 Java 环境管理
-- Fabric、Forge、NeoForge 加载器安装
+- 下载游戏时选择 Fabric、Forge、NeoForge 等 Mod 加载器及其版本
+- 移除独立补装光影入口，光影支持 Mod 统一从资源中心的 Mod 分类下载
 - Modrinth 与 CurseForge 双资源源检索，可单独搜索或同时并行检索并合并展示；两个来源 ID、缓存与哈希校验完全独立，不跨平台映射
 - Mod / 整合包 / 资源包 / 光影 / 数据包检索，支持中文检索词；常见资源显示社区通用中文名称与中文简介，未收录资源保留英文原文，不调用在线翻译服务
 - 下载 Mod / 光影前自动解析前置依赖与光影加载器；CurseForge 依赖区分 Required / Optional / Embedded / Tool，只跳转 CurseForge 页面，不在后台静默下载前置
@@ -28,8 +31,9 @@
 
 ## 下载与使用
 
-- 安装版：`xueCraft-Setup-1.6.15.exe`，默认安装到 `<盘符>:\xclcore\xue Craft launcher`，数据在 `<盘符>:\xclcore\xueCraft`。
-- 便携版：`xueCraft-1.6.15-portable.exe`，数据保存在 exe 同级的 `xueCraft` 文件夹。
+- 安装版：`xueCraft-Setup-1.6.17.exe`，默认安装到 `<盘符>:\xclcore\xue Craft launcher`，数据在 `<盘符>:\xclcore\xueCraft`。
+- 便携版：`xueCraft-1.6.17-portable.exe`，数据保存在 exe 同级的 `xueCraft` 文件夹。
+- 增量更新包：`xueCraft-1.6.19-update.zip`，已有启动器可在线更新，或在设置中导入此更新包；新用户先安装 v1.6.17，再更新至 v1.6.19。
 - 覆盖安装与在线更新只替换程序文件，`minecraft` 与 `login` 数据全程保留；旧版数据首次启动时自动迁移。
 
 ### 在线更新
