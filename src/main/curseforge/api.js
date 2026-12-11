@@ -101,7 +101,7 @@ function lineLabel(line) {
   return line === 'mirror' ? 'CurseForge 镜像' : 'CurseForge';
 }
 
-/** 当前是否已配置 API Key（不发送网络请求）；line 表示实际使用的线路 */
+/** 当前是否已配置 API Key（不发送网络请求）；line 表示首选线路 */
 function status() {
   const { key, source } = resolveApiKey();
   return { configured: Boolean(key), source, line: activeLine(key) };
@@ -123,9 +123,8 @@ function mirrorDownloadUrl(url) {
 }
 
 /** 当前线路下实际使用的下载地址 */
-function downloadUrlFor(url) {
-  const { key } = resolveApiKey();
-  return key ? String(url || '') : mirrorDownloadUrl(url);
+function downloadUrlFor(url, line = status().line) {
+  return line === 'mirror' ? mirrorDownloadUrl(url) : String(url || '');
 }
 
 function sleep(ms) {
@@ -187,12 +186,27 @@ function errorFromResponse(statusCode, bodyText, line = 'official') {
 /**
  * 发起一次 CurseForge 请求。
  * - 有 Key 走官方线路；未配置 Key 时自动使用社区镜像（MCIM），无需 Key；
- * - 401/403 → 鉴权失败；404 → 资源不存在；429 → 限流；
+ * - 官方 401/403 → 不携带 Key 向 MCIM 回退一次；404 → 资源不存在；429 → 限流；
  * - 429 / 5xx / 超时会自动重试（最多 retries 次），限流优先遵循 Retry-After。
  */
-async function request(pathname, { params, method = 'GET', body, retries = 2, timeout = DEFAULT_TIMEOUT } = {}) {
+async function request(pathname, options = {}) {
   const { key } = resolveApiKey();
   const line = activeLine(key);
+  try {
+    return { data: await requestOnLine(pathname, options, line, key), line };
+  } catch (err) {
+    if (line !== 'official' || err.code !== 'unauthorized') throw err;
+    try {
+      return { data: await requestOnLine(pathname, { ...options, retries: 0 }, 'mirror', ''), line: 'mirror' };
+    } catch (mirrorError) {
+      mirrorError.message = `官方线路鉴权或权限失败（HTTP ${err.status}），回退 MCIM 后：${mirrorError.message}`;
+      mirrorError.officialStatus = err.status;
+      throw mirrorError;
+    }
+  }
+}
+
+async function requestOnLine(pathname, { params, method = 'GET', body, retries = 2, timeout = DEFAULT_TIMEOUT }, line, key) {
   const label = lineLabel(line);
   const url = buildUrl(line === 'official' ? OFFICIAL_API : MIRROR_API, pathname, params);
   let lastError = null;
@@ -285,10 +299,10 @@ function fileSha1(file) {
 }
 
 /** 把 CurseForge 的 File 归一化成与 Modrinth 版本相同的字段，便于复用弹窗与安装逻辑 */
-function normalizeVersion(file) {
+function normalizeVersion(file, line = status().line) {
   const { gameVersions, loaders } = parseFileVersions(file || {});
   const sha1 = fileSha1(file || {});
-  const downloadUrl = downloadUrlFor(file && file.downloadUrl);
+  const downloadUrl = downloadUrlFor(file && file.downloadUrl, line);
   return {
     id: String(file.id),
     projectId: String(file.modId),
@@ -391,7 +405,7 @@ function sortByDateDesc(versions) {
  */
 async function search({ query = '', type = 'mod', gameVersion = '', loader = '', offset = 0, limit = 20, sort = 'relevance' } = {}) {
   const classId = CLASS_ID[type] || CLASS_ID.mod;
-  const data = await request('/mods/search', {
+  const { data } = await request('/mods/search', {
     params: {
       gameId: GAME_ID,
       classId,
@@ -415,7 +429,7 @@ async function search({ query = '', type = 'mod', gameVersion = '', loader = '',
 async function getProject(idOrSlug) {
   const key = String(idOrSlug || '').trim();
   if (!key) throw new CurseForgeError('缺少 CurseForge 项目 ID', 'bad_request');
-  const data = await request(`/mods/${encodeURIComponent(key)}`);
+  const { data } = await request(`/mods/${encodeURIComponent(key)}`);
   return normalizeProject(data.data || {});
 }
 
@@ -424,14 +438,14 @@ async function getProject(idOrSlug) {
  * CurseForge 的文件接口支持 gameVersion 与 modLoaderType 参数，服务端过滤后再本地兜底。
  */
 async function getVersions(projectId, { gameVersion, loader } = {}) {
-  const data = await request(`/mods/${encodeURIComponent(projectId)}/files`, {
+  const { data, line } = await request(`/mods/${encodeURIComponent(projectId)}/files`, {
     params: {
       gameVersion: gameVersion || undefined,
       modLoaderType: loader && MOD_LOADER[loader] ? MOD_LOADER[loader] : undefined,
       pageSize: 50,
     },
   });
-  let versions = (data.data || []).map(normalizeVersion);
+  let versions = (data.data || []).map((file) => normalizeVersion(file, line));
   if (gameVersion) versions = versions.filter((v) => v.game_versions.includes(gameVersion));
   if (loader) versions = versions.filter((v) => v.loaders.includes(loader));
   return sortByDateDesc(versions);
@@ -439,10 +453,10 @@ async function getVersions(projectId, { gameVersion, loader } = {}) {
 
 /** 单个文件详情；projectId 必填，CurseForge 没有跨项目的全局文件查询接口 */
 async function getVersion(projectId, fileId) {
-  const data = await request(
+  const { data, line } = await request(
     `/mods/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}`
   );
-  return normalizeVersion(data.data || {});
+  return normalizeVersion(data.data || {}, line);
 }
 
 /** 批量读取文件信息（整合包安装时减少请求次数），自动按 50 个一组分片 */
@@ -451,18 +465,18 @@ async function getFiles(fileIds) {
   const out = [];
   for (let i = 0; i < ids.length; i += 50) {
     const chunk = ids.slice(i, i + 50);
-    const data = await request('/mods/files', { method: 'POST', body: { fileIds: chunk } });
-    out.push(...(data.data || []).map(normalizeVersion));
+    const { data, line } = await request('/mods/files', { method: 'POST', body: { fileIds: chunk } });
+    out.push(...(data.data || []).map((file) => normalizeVersion(file, line)));
   }
   return out;
 }
 
 /** 文件未直接给出 downloadUrl 时，向接口换取下载地址（镜像模式下自动改写 CDN 域名） */
 async function resolveDownloadUrl(projectId, fileId) {
-  const data = await request(
+  const { data, line } = await request(
     `/mods/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}/download-url`
   );
-  return downloadUrlFor(data.data);
+  return downloadUrlFor(data.data, line);
 }
 
 /** 取主文件；downloadUrl 为空时返回 null，由安装层给出「未开放第三方下载」提示 */
@@ -474,13 +488,13 @@ function primaryFile(version) {
 async function test() {
   const st = status();
   try {
-    const data = await request('/mods/search', {
+    const { data, line } = await request('/mods/search', {
       params: { gameId: GAME_ID, classId: CLASS_ID.mod, index: 0, pageSize: 1 },
       retries: 0,
     });
-    return { ok: true, name: 'Minecraft', total: Number((data.pagination || {}).totalCount) || 0, line: st.line };
+    return { ok: true, name: 'Minecraft', total: Number((data.pagination || {}).totalCount) || 0, line };
   } catch (err) {
-    return { ok: false, code: err.code || 'unknown', message: err.message || String(err), line: st.line };
+    return { ok: false, code: err.code || 'unknown', message: err.message || String(err), line: err.line || st.line, officialStatus: err.officialStatus };
   }
 }
 

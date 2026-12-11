@@ -1,14 +1,16 @@
 # xue Craft launcher
 
-当前最新版本：v1.6.19，提供完整安装版、便携版与增量更新包。
+当前最新版本：v1.6.20，提供完整安装版、便携版与增量更新包。
 
-> **版本说明与致歉：** 由于制作失误，v1.6.18 版本出现内容丢失，因此直接升级至 v1.6.19。对由此带来的困扰，我们深表歉意。请直接更新或升级至 v1.6.19。
+> **本次更新：** CurseForge 官方线路因 API Key 无效或无权限返回 401/403 时，自动回退 MCIM 镜像重试；保留原有 Key 配置。
 >
-> v1.6.2 及更早版本无法在线升级，请下载 v1.6.19 完整安装版覆盖安装；账号、存档与设置会自动保留。
+> **历史版本说明与致歉：** 由于制作失误，v1.6.18 版本出现内容丢失，因此直接升级至 v1.6.19。对由此带来的困扰，我们深表歉意。建议使用最新版本。
+>
+> v1.6.2 及更早版本无法在线升级，请下载最新完整安装版覆盖安装；账号、存档与设置会自动保留。
 
 基于 Electron 的第三方非官方 Minecraft Windows 启动器，提供微软正版账号登录、游戏版本管理、加载器安装、Modrinth 与 CurseForge 资源检索与整合包更新等功能。
 
-[下载最新发行版](https://github.com/pujaprastya57-ui/xue-craft-launcher/releases/latest) · [v1.6.19 发布说明](https://github.com/pujaprastya57-ui/xue-craft-launcher/releases/tag/v1.6.19) · [☕ 爱发电支持](https://ifdian.net/a/nxueingnb)
+[下载最新发行版](https://github.com/pujaprastya57-ui/xue-craft-launcher/releases/latest) · [v1.6.20 发布说明](https://github.com/pujaprastya57-ui/xue-craft-launcher/releases/tag/v1.6.20) · [☕ 爱发电支持](https://ifdian.net/a/nxueingnb)
 
 ## 功能
 
@@ -31,16 +33,16 @@
 
 ## 下载与使用
 
-- 安装版：`xueCraft-Setup-1.6.19.exe`，默认安装到 `<盘符>:\xclcore\xue Craft launcher`，数据在 `<盘符>:\xclcore\xueCraft`。
-- 便携版：`xueCraft-1.6.19-portable.exe`，数据保存在 exe 同级的 `xueCraft` 文件夹。
-- 增量更新包：`xueCraft-1.6.19-update.zip`，已有启动器可在线更新，或在设置中导入此更新包；新用户直接下载 v1.6.19 完整安装版或便携版。
+- 安装版：`xueCraft-Setup-1.6.20.exe`，默认安装到 `<盘符>:\xclcore\xue Craft launcher`，数据在 `<盘符>:\xclcore\xueCraft`。
+- 便携版：`xueCraft-1.6.20-portable.exe`，数据保存在 exe 同级的 `xueCraft` 文件夹。
+- 增量更新包：`xueCraft-1.6.20-update.zip`，已有启动器可在线更新，或在设置中导入此更新包；新用户直接下载 v1.6.20 完整安装版或便携版。
 - 覆盖安装与在线更新只替换程序文件，`minecraft` 与 `login` 数据全程保留；旧版数据首次启动时自动迁移。
 
 ### 在线更新
 
 「设置 → 启动器更新」可手动检测，默认启动时自动检测。更新包只包含 `app.asar`（约 0.2 MB），不会修改游戏与登录数据。在线更新失败时可从官网下载增量更新包，在「设置 → 启动器更新 → 导入更新包」中导入。便携版请下载完整安装包。
 
-CurseForge 未配置 Key 时自动使用社区镜像 MCIM（`mod.mcimirror.top`）检索与下载，无需 Key；在「设置 → CurseForge API Key」填写自己的 Key（申请地址：`https://console.curseforge.com/` → API Keys）后切换为官方线路，也可通过环境变量 `CURSEFORGE_API_KEY` 提供。
+CurseForge 未配置 Key 时自动使用社区镜像 MCIM（`mod.mcimirror.top`）检索与下载，无需 Key；在「设置 → CurseForge API Key」填写自己的 Key（申请地址：`https://console.curseforge.com/` → API Keys）后切换为官方线路，也可通过环境变量 `CURSEFORGE_API_KEY` 提供。官方请求返回 401/403 时会自动回退 MCIM 重试一次，不向镜像发送 Key、不清除原配置；其他错误保持原有处理策略。
 
 ## 本地开发
 

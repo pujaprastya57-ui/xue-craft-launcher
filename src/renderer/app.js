@@ -2107,7 +2107,7 @@ async function testCfApiKey() {
     if (key) state.config = await api.config.save({ curseforgeApiKey: key });
     const result = await api.curseforge.test();
     // 仅当明确判定 Key 无效时还原，网络波动导致的测试失败不动用户填写的 Key
-    if (key && previousKey !== key && result && result.code === 'unauthorized') {
+    if (key && previousKey !== key && result && result.code === 'unauthorized' && !result.officialStatus) {
       state.config = await api.config.save({ curseforgeApiKey: previousKey });
       $('#setCfApiKey').value = previousKey;
     }
@@ -2115,7 +2115,7 @@ async function testCfApiKey() {
     renderSourceStatus();
     if (result && result.ok) {
       const lineName = result.line === 'mirror' ? '社区镜像（MCIM）' : '官方线路';
-      statusEl.textContent = `连接成功：${lineName}`;
+      statusEl.textContent = `连接成功：${lineName}${result.line === 'mirror' && state.cfStatus.configured ? '（官方鉴权或权限失败，已自动回退；不代表 Key 验证通过）' : ''}`;
       toast(`CurseForge ${lineName}可用`, 'success');
     } else {
       statusEl.textContent = (result && result.message) || '测试失败';

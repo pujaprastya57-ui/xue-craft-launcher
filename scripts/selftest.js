@@ -155,6 +155,218 @@ async function main() {
     assert.ok(paths.gameDir('1.20.1').includes('1.20.1'));
   });
 
+  const withCurseForgeMock = async (fn) => {
+    const previousFetch = global.fetch;
+    const previousRoot = paths.root();
+    const previousKey = process.env.CURSEFORGE_API_KEY;
+    const testRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'xuecraft-curseforge-'));
+    const key = 'selftest-fake-curseforge-key';
+    try {
+      global.fetch = async () => { throw new Error('未安排的离线请求'); };
+      paths.init(testRoot);
+      delete process.env.CURSEFORGE_API_KEY;
+      paths.saveConfig({ curseforgeApiKey: key });
+      const api = require('../src/main/curseforge/api');
+      const mock = async (steps, action) => {
+        const calls = [];
+        global.fetch = async (url, options) => {
+          const index = calls.length;
+          calls.push({ url: new URL(url), ...options });
+          assert.ok(index < steps.length, '不应发起额外请求');
+          const step = steps[index];
+          if (step.error) throw step.error;
+          const status = step.status || 200;
+          return {
+            ok: status >= 200 && status < 300,
+            status,
+            headers: { get: (name) => name === 'retry-after' ? '0.001' : null },
+            text: async () => JSON.stringify(step.body || {}),
+          };
+        };
+        const value = await action();
+        assert.equal(calls.length, steps.length, '请求次数必须与离线场景一致');
+        for (const call of calls) {
+          assert.ok(['api.curseforge.com', 'mod.mcimirror.top'].includes(call.url.hostname));
+          assert.match(call.headers['User-Agent'], /^xueCraftLauncher\//);
+          assert.equal(call.headers.Accept, 'application/json');
+          if (call.url.hostname === 'mod.mcimirror.top') {
+            assert.equal(Object.keys(call.headers).some((name) => name.toLowerCase() === 'x-api-key'), false);
+            assert.equal(JSON.stringify(call).includes(key), false);
+          } else {
+            assert.equal(call.headers['x-api-key'], key);
+          }
+        }
+        return { value, calls };
+      };
+      await fn({ api, mock, key });
+    } finally {
+      global.fetch = previousFetch;
+      paths.init(previousRoot);
+      if (previousKey === undefined) delete process.env.CURSEFORGE_API_KEY;
+      else process.env.CURSEFORGE_API_KEY = previousKey;
+      fs.rmSync(testRoot, { recursive: true, force: true });
+    }
+  };
+
+  await check('CurseForge 离线：401/403 回退、探活实际线路与 Key 保留', async () => {
+    await withCurseForgeMock(async ({ api, mock, key }) => {
+      for (const status of [401, 403]) {
+        const { value, calls } = await mock([
+          { status }, { body: { pagination: { totalCount: 7 } } },
+        ], () => api.test());
+        assert.deepEqual(value, { ok: true, name: 'Minecraft', total: 7, line: 'mirror' });
+        assert.equal(calls[0].url.hostname, 'api.curseforge.com');
+        assert.equal(calls[1].url.hostname, 'mod.mcimirror.top');
+        assert.equal(calls[0].url.pathname, '/v1/mods/search');
+        assert.equal(calls[1].url.pathname, '/curseforge/v1/mods/search');
+        assert.equal(calls[0].url.search, calls[1].url.search);
+        assert.equal(calls[0].headers['User-Agent'], calls[1].headers['User-Agent']);
+        assert.equal(paths.loadConfig().curseforgeApiKey, key);
+        assert.deepEqual(api.status(), { configured: true, source: 'config', line: 'official' });
+        const next = await mock([{ body: { data: { id: 12, name: 'Official' } } }], () => api.getProject(12));
+        assert.equal(next.value.title, 'Official');
+        assert.equal(next.calls[0].url.hostname, 'api.curseforge.com');
+      }
+    });
+  });
+
+  await check('CurseForge 离线：POST 回退保留方法、请求体、参数与 UA', async () => {
+    await withCurseForgeMock(async ({ api, mock }) => {
+      const { value, calls } = await mock([{ status: 403 }, { body: { data: [] } }], () => api.getFiles([101, '102']));
+      assert.deepEqual(value, []);
+      for (const call of calls) {
+        assert.equal(call.method, 'POST');
+        assert.equal(call.body, JSON.stringify({ fileIds: [101, 102] }));
+        assert.equal(call.headers['Content-Type'], 'application/json');
+        assert.equal(call.url.search, '');
+      }
+      assert.equal(calls[0].url.pathname, '/v1/mods/files');
+      assert.equal(calls[1].url.pathname, '/curseforge/v1/mods/files');
+      assert.equal(calls[0].headers['User-Agent'], calls[1].headers['User-Agent']);
+      const search = await mock([{ status: 401 }, { body: { data: [], pagination: {} } }], () => api.search({
+        query: '测试 & sodium', gameVersion: '1.20.1', loader: 'fabric', offset: 4, limit: 9,
+      }));
+      assert.equal(search.calls[0].url.search, search.calls[1].url.search);
+      assert.equal(search.calls[1].url.searchParams.get('searchFilter'), '测试 & sodium');
+      assert.equal(search.calls[1].url.searchParams.get('modLoaderType'), '4');
+      assert.equal(search.calls[1].url.searchParams.get('index'), '4');
+      assert.equal(search.calls[1].url.searchParams.get('pageSize'), '9');
+    });
+  });
+
+  await check('CurseForge 离线：非鉴权错误不回退、官方默认重试保持', async () => {
+    await withCurseForgeMock(async ({ api, mock }) => {
+      for (const [status, code] of [[404, 'not_found'], [400, 'http']]) {
+        await mock([{ status }], () => assert.rejects(api.getProject(12), (err) => {
+          assert.equal(err.code, code);
+          assert.equal(err.status, status);
+          assert.equal(err.line, 'official');
+          assert.equal(err.officialStatus, undefined);
+          return true;
+        }));
+      }
+      for (const step of [{ status: 503 }, { status: 429 }, { error: new Error('offline network failure') }]) {
+        const { value, calls } = await mock([step, step, { body: { data: { id: 12 } } }], () => api.getProject(12));
+        assert.equal(value.id, '12');
+        assert.ok(calls.every((call) => call.url.hostname === 'api.curseforge.com'));
+      }
+    });
+  });
+
+  await check('CurseForge 离线：镜像失败不重试并保留错误来源', async () => {
+    await withCurseForgeMock(async ({ api, mock, key }) => {
+      const abort = new Error('offline abort');
+      abort.name = 'AbortError';
+      const failures = [
+        [{ status: 401 }, 'unauthorized'], [{ status: 403 }, 'unauthorized'],
+        [{ status: 503 }, 'server'], [{ error: new Error('offline network failure') }, 'network'],
+        [{ error: abort }, 'timeout'],
+      ];
+      for (const officialStatus of [401, 403]) {
+        for (const [failure, code] of failures) {
+          await mock([{ status: officialStatus }, failure], () => assert.rejects(api.getProject(12), (err) => {
+            assert.ok(err instanceof api.CurseForgeError);
+            assert.equal(err.code, code);
+            assert.equal(err.line, 'mirror');
+            assert.equal(err.officialStatus, officialStatus);
+            assert.equal(err.status, failure.status);
+            assert.match(err.message, new RegExp(`HTTP ${officialStatus}`));
+            assert.equal(err.message.includes(key), false);
+            return true;
+          }));
+        }
+      }
+      const { value } = await mock([{ status: 403 }, { status: 503 }], () => api.test());
+      assert.equal(value.ok, false);
+      assert.equal(value.code, 'server');
+      assert.equal(value.line, 'mirror');
+      assert.equal(value.officialStatus, 403);
+      assert.equal(paths.loadConfig().curseforgeApiKey, key);
+      assert.equal(api.status().line, 'official');
+    });
+  });
+
+  await check('CurseForge 离线：无 Key 直接镜像、环境 Key 隔离', async () => {
+    await withCurseForgeMock(async ({ api, mock, key }) => {
+      paths.saveConfig({ curseforgeApiKey: '' });
+      assert.deepEqual(api.status(), { configured: false, source: '', line: 'mirror' });
+      const { value, calls } = await mock([{ body: { pagination: { totalCount: 1 } } }], () => api.test());
+      assert.equal(value.line, 'mirror');
+      assert.equal(calls[0].url.hostname, 'mod.mcimirror.top');
+      process.env.CURSEFORGE_API_KEY = key;
+      assert.deepEqual(api.status(), { configured: true, source: 'env', line: 'official' });
+      const fallback = await mock([{ status: 401 }, { body: {} }], () => api.test());
+      assert.equal(fallback.value.line, 'mirror');
+      assert.equal(process.env.CURSEFORGE_API_KEY, key);
+      assert.equal(api.status().line, 'official');
+    });
+  });
+
+  await check('CurseForge 离线：按实际线路归一化版本和下载 CDN', async () => {
+    await withCurseForgeMock(async ({ api, mock }) => {
+      const edge = 'https://edge.forgecdn.net/files/1234/567/demo.jar?token=offline';
+      const mirrored = 'https://mod.mcimirror.top/files/1234/567/demo.jar?token=offline';
+      const mediafilez = 'https://mediafilez.forgecdn.net/files/1234/567/demo.jar';
+      const files = [edge, mediafilez, ''].map((downloadUrl, index) => ({
+        id: 101 + index, modId: 12, displayName: 'Demo', fileName: 'demo.jar', downloadUrl,
+        gameVersions: ['1.20.1', 'Fabric'], hashes: [{ algo: 1, value: 'offline-sha1' }],
+      }));
+      const verify = (version, index) => {
+        const expected = [mirrored, mediafilez, ''][index];
+        assert.equal(version.id, String(101 + index));
+        assert.equal(version.projectId, '12');
+        assert.equal(version.download_url, expected);
+        assert.deepEqual(version.game_versions, ['1.20.1']);
+        assert.deepEqual(version.loaders, ['fabric']);
+        if (expected) {
+          assert.equal(version.files[0].url, expected);
+          assert.equal(version.files[0].hashes.sha1, 'offline-sha1');
+        } else {
+          assert.deepEqual(version.files, []);
+          assert.equal(api.primaryFile(version), null);
+        }
+      };
+      const list = await mock([{ status: 401 }, { body: { data: files } }], () => api.getVersions(12, { gameVersion: '1.20.1', loader: 'fabric' }));
+      assert.equal(list.value.length, 3);
+      list.value.forEach(verify);
+      assert.equal(list.calls[0].url.search, list.calls[1].url.search);
+      const batch = await mock([{ status: 403 }, { body: { data: files } }], () => api.getFiles([101, 102, 103]));
+      assert.equal(batch.value.length, 3);
+      batch.value.forEach(verify);
+      for (const [index, file] of files.entries()) {
+        const single = await mock([{ status: 401 }, { body: { data: file } }], () => api.getVersion(12, file.id));
+        verify(single.value, index);
+        const resolved = await mock([{ status: 403 }, { body: { data: file.downloadUrl } }], () => api.resolveDownloadUrl(12, file.id));
+        assert.equal(resolved.value, [mirrored, mediafilez, ''][index]);
+      }
+      const official = await mock([{ body: { data: files[0] } }], () => api.getVersion(12, 101));
+      assert.equal(official.calls[0].url.hostname, 'api.curseforge.com');
+      assert.equal(official.value.download_url, edge);
+      assert.equal(official.value.files[0].url, edge);
+      assert.equal(api.status().line, 'official');
+    });
+  });
+
   await check('Maven 路径解析', async () => {
     assert.equal(
       rules.mavenToPath('net.fabricmc:fabric-loader:0.16.9'),
